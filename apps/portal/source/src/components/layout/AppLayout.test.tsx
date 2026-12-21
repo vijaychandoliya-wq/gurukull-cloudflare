@@ -78,3 +78,13 @@ it('shows the unsaved-changes warning before breadcrumb navigation',async()=>{
  expect(host.querySelector('[data-path]')?.textContent).toBe('/students/real-id');
  expect(document.body.textContent).toContain('Leave without saving?');
 });
+it('keeps the navigation toggle separate from preferences and exposes its expanded state',async()=>{
+ await open();const toggle=host.querySelector<HTMLButtonElement>('.gk-navigation-toggle')!;
+ expect(toggle.closest('.gk-header-navigation')).not.toBeNull();
+ expect(toggle.closest('.gk-header-preferences')).toBeNull();
+ expect(host.querySelector('[data-language]')?.closest('.gk-header-preferences')).not.toBeNull();
+ expect(toggle.getAttribute('aria-controls')).toBe('school-navigation');
+ expect(toggle.getAttribute('aria-expanded')).toBe('true');
+ await act(async()=>toggle.click());expect(toggle.getAttribute('aria-expanded')).toBe('false');
+ await act(async()=>toggle.click());expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
