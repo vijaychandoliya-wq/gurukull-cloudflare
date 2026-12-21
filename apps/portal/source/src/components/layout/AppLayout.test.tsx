@@ -63,13 +63,27 @@ it('opens the Notifications popover on click and loads notices for admins',async
  expect(getSpy).toHaveBeenCalledWith('/api/admin/notices',{params:{page:1,per_page:5}});
  expect(document.body.textContent).toContain('PTA Meeting Reminder');
 });
-it('renders the Assistant button only for admins',async()=>{
+it('renders the Assistant button only for admins and opens the lazy drawer on click',async()=>{
  auth.role='schooladmin';
  await open();
- expect(host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]')).not.toBeNull();
+ const btn=host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]')!;
+ expect(btn).not.toBeNull();
+ await act(async()=>btn.click());
  auth.role='teacher';
  await open();
  expect(host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]')).toBeNull();
+});
+it('loads portal notices for teachers when clicking the Notifications bell',async()=>{
+ const getSpy=vi.mocked(apiClient.get);
+ getSpy.mockClear();
+ getSpy.mockResolvedValueOnce({data:{data:[{id:'t1',title:'Staff Briefing',publishAt:'2026-12-21T08:00:00Z'}]}} as any);
+ auth.role='teacher';
+ await open();
+ const bell=host.querySelector<HTMLButtonElement>('[aria-label="Notifications"]')!;
+ await act(async()=>bell.click());
+ expect(getSpy).toHaveBeenCalledWith('/api/portal/notices',{params:{page:1,per_page:5}});
+ expect(document.body.textContent).toContain('Staff Briefing');
+ await act(async()=>bell.click());
 });
 it('shows the unsaved-changes warning before breadcrumb navigation',async()=>{
  function Dirty(){useDirtyForm(true);return <Location/>;}
