@@ -13,8 +13,8 @@ const employeeIdInput=z.preprocess(v=>v===''||v===undefined?null:v,z.string().tr
 const friendlyLabel=(value:unknown)=>typeof value==='string'&&value?value.split('_').map(part=>part.charAt(0).toUpperCase()+part.slice(1)).join(' '):null;
 const basePerson={name:requiredText(),email,mobile:phone,firstName:nullableText(),lastName:nullableText(),gender:z.preprocess(v=>v===''||v===undefined?null:v,z.enum(['male','female','other']).nullable()),dateOfBirth:nullableDate,bloodGroup:z.preprocess(v=>v===''||v===undefined?null:v,z.enum(['A+','A-','B+','B-','O+','O-','AB+','AB-']).nullable()),address:nullableText(500),city:nullableText(100),pincode:nullableText(12),alternateMobile:phone,aadhaarNumber:z.preprocess(v=>v===''||v===undefined?null:v,z.string().regex(/^[0-9]{12}$/).nullable()),version:z.number().int().positive().optional()};
 export const studentInput=z.object({...basePerson,registrationNumber:requiredText(50).regex(/^[A-Za-z0-9/_-]+$/),rollNumber:requiredText(50),sectionId:requiredText(100),enrollmentDate:dateInput}).strict();
-export const teacherInput=z.object({...basePerson,employeeId:employeeIdInput,designation:requiredText(80),jobType:z.enum(['full_time','part_time']),joiningDate:dateInput,subDesignation:nullableText(80),ugDegree:nullableText(150),pgDegree:nullableText(150),specialization:nullableText(255),interestedIn:nullableText(500),reportingTo:nullableText(100)}).strict().refine(v=>!!v.email&&!!v.mobile,{path:['email'],message:'Teacher email and mobile are required.'});
-export const staffInput=z.object({...basePerson,employeeId:employeeIdInput,designation:requiredText(80),joiningDate:dateInput}).strict().refine(v=>!!v.email||!!v.mobile,{path:['email'],message:'Provide a real email or mobile.'});
+export const teacherInput=z.object({...basePerson,employeeId:employeeIdInput,designation:requiredText(80),jobType:z.enum(['full_time','part_time']),joiningDate:dateInput,subDesignation:nullableText(80),ugDegree:nullableText(150),pgDegree:nullableText(150),specialization:nullableText(255),interestedIn:nullableText(500),reportingTo:nullableText(100)}).strip().refine(v=>!!v.email&&!!v.mobile,{path:['email'],message:'Teacher email and mobile are required.'});
+export const staffInput=z.object({...basePerson,employeeId:employeeIdInput,designation:requiredText(80),joiningDate:dateInput}).strip().refine(v=>!!v.email||!!v.mobile,{path:['email'],message:'Provide a real email or mobile.'});
 export type PersonKind='students'|'teachers'|'staff';
 export async function personDetail(c:ApiContext,kind:PersonKind,id:string){
  const u=requireRole(c,'admin');
@@ -53,7 +53,7 @@ async function savePerson(c:ApiContext,kind:PersonKind){
  const encryptedEmailPayload=generatedPassword&&input.email&&emailEventId?await encryptCredentialEnvelope(c.env,{eventId:emailEventId,aggregateId:id,schoolId:u.school_id,recipient:input.email,schoolName:c.get('school').name,schoolCode:c.get('school').code,fullName:input.name,role,identifier:input.email,password:generatedPassword,loginUrl:`https://${c.get('school').slug}.gurukull.in/login`}):null;
  const nowDate=new Date().toISOString().slice(0,10);
  if(input.dateOfBirth&&input.dateOfBirth>nowDate)fail(422,'INVALID_BIRTH_DATE');
- if(('enrollmentDate' in input?input.enrollmentDate:input.joiningDate)>nowDate)fail(422,'INVALID_JOINING_DATE');
+ if(('enrollmentDate' in input?input.enrollmentDate:input.joiningDate)>nowDate)fail(422,'INVALID_JOINING_DATE','The enrollment or joining date is in the future. Change the date or save as a historical record once it passes.');
  if(editing&&(!input.version||!await db(c).prepare('SELECT id FROM users WHERE id=? AND school_id=? AND user_type=?').bind(id,u.school_id,role).first()))fail(input.version?404:422,input.version?'PERSON_NOT_FOUND':'VERSION_REQUIRED');
  // Explain a historical enrollment explicitly; retain the transaction guard
  // below so a concurrent current-year change still cannot move a student.

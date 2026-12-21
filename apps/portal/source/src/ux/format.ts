@@ -35,6 +35,7 @@ export function displayValue(key:string,value:unknown,currency?:string|null):str
   if(typeof value==='number'&&/(At|Until)$/.test(key))return new Date(value*1000).toLocaleString();
   if(Array.isArray(value))return value.map(v=>typeof v==='string'?humanize(v):String(v)).join(', ');
   if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value))return new Date(value+'T12:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
-  if(typeof value==='string'&&/^(status|type|role|gender|designation|jobType|session|lifecycle|publicationStatus|approvalStatus|absentTotals)$/.test(key))return humanize(value);
+  if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)&&!Number.isNaN(Date.parse(value)))return new Date(value).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  if(typeof value==='string'&&/^(status|type|role|gender|designation|jobType|session|lifecycle|publicationStatus|approvalStatus|absentTotals|platform)$/.test(key))return humanize(value);
   return String(value);
 }

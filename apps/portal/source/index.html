@@ -16,17 +16,7 @@
         background-color: #f5f7fb;
       }
     </style>
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem('gurukull.theme.v1');
-          var dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-          document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#000000' : '#fafafa');
-        } catch (_) {}
-      }());
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,13 +1,13 @@
 import {useEffect,useState} from 'react';
 import {Alert,App,Button,Collapse,InputNumber,Typography,type InputNumberProps} from 'antd';
 import {currencyDigits,majorToMinor,minorToMajor} from '../../ux/format';
-import {useNavigate} from 'react-router-dom';
+import {Link,useNavigate} from 'react-router-dom';
 
 export function ContextHelp({text}:{text:string}){return <Collapse ghost size="small" className="gk-context-help" items={[{key:'help',label:'How this works',children:<Typography.Paragraph>{text}</Typography.Paragraph>}]}/>;}
 
-export function MoneyInput({currency,value,onChange,min=0,max,...props}:Omit<InputNumberProps<string>,'value'|'onChange'|'min'|'max'> & {currency?:string|null;value?:number|null;onChange?:(v:number|null)=>void;min?:number;max?:number}){
+export function MoneyInput({currency,value,onChange,min=0,max,onSetupCurrency,...props}:Omit<InputNumberProps<string>,'value'|'onChange'|'min'|'max'> & {onSetupCurrency?:()=>void;currency?:string|null;value?:number|null;onChange?:(v:number|null)=>void;min?:number;max?:number}){
  const [problem,setProblem]=useState('');
- if(!currency)return <Alert type="warning" message="Save the school currency in Settings before entering amounts."/>;
+ if(!currency)return <Alert type="warning" message={<>Save the school currency before entering amounts. {onSetupCurrency?<Button type="link" onClick={onSetupCurrency}>Set currency now →</Button>:<Link to="/settings">Set currency now →</Link>}</>}/>;
  let digits:number;try{digits=currencyDigits(currency);}catch{return <Alert type="error" message="The school currency is invalid. Check Settings."/>;}
  return <><InputNumber {...props} stringMode value={value==null?null:minorToMajor(value,currency)} min={minorToMajor(min,currency)} max={max==null?undefined:minorToMajor(max,currency)} precision={digits} step={digits?String(1/10**digits):'1'} addonBefore={currency} disabled={props.disabled} style={{width:'100%',...props.style}} onChange={text=>{try{const minor=majorToMinor(text==null?'':String(text),currency);setProblem('');onChange?.(minor);}catch(e){setProblem((e as Error).message);}}}/>{problem&&<Typography.Text type="danger" role="alert">{problem}</Typography.Text>}</>;
 }

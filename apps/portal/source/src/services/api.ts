@@ -118,7 +118,16 @@ export const API = {
   examMarksApi: '/api/admin/exam-schedules/__ID__/marks',
   marksheetApi: '/api/admin/marksheet/__ID__/__EXAM__',
   examResultsApi: '/api/admin/exam-results/__EXAM__/__CLASS__',
+
+  // Backend CSV export engine: the server builds the file from the same
+  // tenant-scoped query the matching table reads.
+  exportDatasetsApi: '/api/admin/export',
+  exportDatasetApi: '/api/admin/export/__DATASET__',
 } as const;
+
+export function withDataset(template: string, dataset: string): string {
+  return template.replace('__DATASET__', encodeURIComponent(dataset));
+}
 
 export function withId(template: string, id: string | number): string {
   return template.replace('__ID__', encodeURIComponent(String(id)));

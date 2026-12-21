@@ -30,6 +30,10 @@ import {
 import { apiClient, API } from '../services/api';
 import '../styles/print.css';
 import {AuthenticatedAvatar} from '../components/UserAvatar';
+import {humanize} from '../ux/format';
+
+const formatDesignation = (value: string) =>
+  humanize(value).replace(/\b\w/g, (ch) => ch.toUpperCase());
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -237,7 +241,7 @@ export const IdCardPage: React.FC<IdCardPageProps> = ({ variant = 'student' }) =
     {
       title: isTeacher ? 'Designation' : 'Class',
       dataIndex: 'className',
-      render: (v: string | null) => (v ? <Tag color="blue">{v}</Tag> : <Text type="secondary">—</Text>),
+      render: (v: string | null) => (v ? <Tag color="blue">{isTeacher ? formatDesignation(v) : v}</Tag> : <Text type="secondary">—</Text>),
     },
     ...(isTeacher
       ? []
@@ -270,7 +274,7 @@ export const IdCardPage: React.FC<IdCardPageProps> = ({ variant = 'student' }) =
           <Tag color="green" icon={<CheckCircleOutlined />}>Ready to print</Tag>
         ) : (
           <Tag color="orange" icon={<WarningOutlined />}>
-            Missing {record.missingFields.join(', ')}
+            Missing {record.missingFields.map((f) => humanize(f).toLowerCase()).join(', ')}
           </Tag>
         ),
     },

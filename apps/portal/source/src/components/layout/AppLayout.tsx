@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Layout, Menu, Button, Avatar, Dropdown, Input, Space, Typography, Tag, Breadcrumb } from 'antd';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { Layout, Menu, Button, Avatar, Dropdown, Input, Space, Typography, Tag, Breadcrumb, Popover, List, Spin, Empty } from 'antd';
 import type { MenuProps } from 'antd';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link,useNavigate, useLocation } from 'react-router-dom';
 import {
   DashboardOutlined,
   TeamOutlined,
@@ -28,16 +28,21 @@ import {
   MenuUnfoldOutlined,
   LogoutOutlined,
   SearchOutlined,
+  ArrowLeftOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { useAuth } from '../../context/AuthContext';
-import {humanize} from '../../ux/format';
+import { apiClient } from '../../services/api';
+import {humanize, displayValue} from '../../ux/format';
 import { ThemeSwitcher } from '../ThemeSwitcher';
 import {LanguageSwitcher} from '../LanguageSwitcher';
 import {useLanguage} from '../../i18n/LanguageProvider';
 import {navigationText} from '../../i18n/navigation';
+import {detailTrail,parentWithReturnContext} from './navigationTrail';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
+const LazyAgentDrawer = React.lazy(() => import('../agent/AgentDrawer'));
 
 /**
  * Menu grouping follows the production SchoolAdminShell so the information
@@ -76,6 +81,75 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const navigate = useNavigate();
   const location = useLocation();
   const navigateSafely=(path:string)=>{const event=new CustomEvent('gk-before-navigate',{cancelable:true,detail:{proceed:()=>navigate(path)}});if(window.dispatchEvent(event))navigate(path);};
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState('');
+  const [notifItems, setNotifItems] = useState<Array<{id:string;title:string;dateLabel:string}>>([]);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantMounted, setAssistantMounted] = useState(false);
+  const isAdmin = hasRole('schooladmin','superadmin');
+  const openAssistant = () => {
+    setAssistantMounted(true);
+    setAssistantOpen(true);
+  };
+  const loadNotifications = useCallback(async () => {
+    setNotifLoading(true);
+    setNotifError('');
+    try {
+      const endpoint = isAdmin ? '/api/admin/notices' : '/api/portal/notices';
+      const r = await apiClient.get(endpoint, { params: { page: 1, per_page: 5 } });
+      const rows = Array.isArray(r.data?.data) ? r.data.data : [];
+      setNotifItems(rows.slice(0, 5).map((n: any) => ({
+        id: String(n.id),
+        title: String(n.title || 'Notice'),
+        dateLabel: n.publishAt ? displayValue('publishAt', n.publishAt) : (n.publish_date ? displayValue('publishAt', n.publish_date) : ''),
+      })));
+    } catch {
+      setNotifError('Could not load notifications.');
+      setNotifItems([]);
+    } finally {
+      setNotifLoading(false);
+    }
+  }, [isAdmin]);
+  const handleNotifOpenChange = useCallback((open: boolean) => {
+    setNotifOpen(open);
+    if (open) {
+      void loadNotifications();
+    }
+  }, [loadNotifications]);
+  const notificationContent = (
+    <div style={{ width: 300 }}>
+      {notifLoading ? (
+        <div style={{ padding: '20px 0', textAlign: 'center' }}><Spin size="small" /></div>
+      ) : notifError ? (
+        <Typography.Text type="danger">{notifError}</Typography.Text>
+      ) : notifItems.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('No new notifications')} />
+      ) : (
+        <List
+          size="small"
+          dataSource={notifItems}
+          renderItem={(entry) => (
+            <List.Item
+              key={entry.id}
+              style={{ cursor: 'pointer', paddingInline: 0 }}
+              onClick={() => { setNotifOpen(false); navigateSafely('/notices'); }}
+            >
+              <List.Item.Meta
+                title={<Typography.Text strong ellipsis style={{ maxWidth: 260 }}>{entry.title}</Typography.Text>}
+                description={entry.dateLabel ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{entry.dateLabel}</Typography.Text> : undefined}
+              />
+            </List.Item>
+          )}
+        />
+      )}
+      <div style={{ borderTop: '1px solid rgba(128,128,128,0.2)', marginTop: 8, paddingTop: 8, textAlign: 'right' }}>
+        <Button type="link" size="small" onClick={() => { setNotifOpen(false); navigateSafely('/notices'); }}>
+          {text('View all notices')}
+        </Button>
+      </div>
+    </div>
+  );
 
   const sectionKeys = ['people','academics','assessment','attendance','finance','operations','communication','records','reports'];
   const routeRoot='/'+location.pathname.split('/')[1];
@@ -84,6 +158,10 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const [openKeys, setOpenKeys] = useState<string[]>(() => activeSection ? [activeSection.key] : ['people']);
   useEffect(()=>{if(activeSection)setOpenKeys([activeSection.key]);},[rootPath]);
   const currentPage=(adminMenu?.flatMap((item:any)=>item?.children||[item]) as any[]).find(item=>item.key===rootPath)?.label||humanize(rootPath.slice(1));
+  const portalRole=hasRole('schooladmin','superadmin')?'admin':hasRole('teacher')?'teacher':hasRole('parent')?'parent':hasRole('student')?'student':'other';
+  const trail=detailTrail(location.pathname,portalRole);
+  const parentTarget=trail?parentWithReturnContext(trail.parent,location.state):'';
+  const backLabel=trail?`${text('Back to')} ${text(trail.parentLabel)}`:'';
 
   const userMenu: MenuProps['items'] = [
     {
@@ -178,7 +256,28 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             <ThemeSwitcher compact />
             <LanguageSwitcher compact />
 
-              <Button type="text" shape="circle" icon={<NotificationOutlined />} onClick={() => navigateSafely('/notices')} aria-label={text('Notifications')} />
+            {isAdmin && (
+              <Button
+                type="text"
+                shape="circle"
+                icon={<RobotOutlined />}
+                aria-label={text('Assistant')}
+                title={text('Assistant')}
+                onClick={openAssistant}
+              />
+            )}
+
+              <Popover
+                content={notificationContent}
+                title={text('Notifications')}
+                trigger={['click']}
+                placement="bottomRight"
+                destroyOnHidden
+                open={notifOpen}
+                onOpenChange={handleNotifOpenChange}
+              >
+                <Button type="text" shape="circle" icon={<NotificationOutlined />} aria-label={text('Notifications')} title={text('Notifications')} />
+              </Popover>
 
             {schoolCode && <Tag color="blue">{schoolCode}</Tag>}
             <Dropdown menu={{ items: userMenu }} placement="bottomRight" trigger={['click']}>
@@ -194,8 +293,17 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           </div>
         </Header>
 
-        <Content className="gk-content" id="portal-main" tabIndex={-1}><Breadcrumb className="gk-breadcrumb" items={[{title:<span>{activeSection?.label||text('School')}</span>},{title:currentPage},...(location.pathname!==rootPath?[{title:text('Record details')}]:[])]}/>{children}</Content>
+        <Content className="gk-content" id="portal-main" tabIndex={-1}><Breadcrumb className="gk-breadcrumb" items={trail?[...(portalRole==='admin'&&activeSection?[{title:activeSection.label}]:[]),{title:<Link to={parentTarget}>{text(trail.parentLabel)}</Link>},{title:text(trail.detailLabel)}]:[...(activeSection&&portalRole==='admin'?[{title:activeSection.label}]:[]),{title:currentPage}]}/>{trail&&<Link className="ant-btn ant-btn-text gk-page-back" to={parentTarget}><ArrowLeftOutlined aria-hidden="true"/><span>{backLabel}</span></Link>}{children}</Content>
       </Layout>
+      {isAdmin && assistantMounted && (
+        <Suspense fallback={null}>
+          <LazyAgentDrawer
+            open={assistantOpen}
+            onClose={() => setAssistantOpen(false)}
+            onNavigate={navigateSafely}
+          />
+        </Suspense>
+      )}
     </Layout>
   );
 };

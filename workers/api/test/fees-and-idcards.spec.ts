@@ -30,6 +30,7 @@ describe('Fees & ID Cards Management Endpoints', () => {
           first: async () => {
             if (sql.includes('FROM schools')) return { id: 'test-school-id', code: 'RAJESH', status: 'active', name: 'Rajesh School' };
             if (sql.includes('FROM sessions ss')) return { id: 'test-admin-id', school_id: 'test-school-id', user_type: 'admin', full_name: 'Admin User' };
+            if (sql.includes('FROM academic_years a JOIN school_configuration')) return {id:'current-year',starts_on:'2026-04-01',ends_on:'2027-03-31',timezone:'Asia/Kolkata'};
             return null;
           },
           all: async () => ({ results: [], success: true }),

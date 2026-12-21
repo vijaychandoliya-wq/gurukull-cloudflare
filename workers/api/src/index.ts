@@ -1,3 +1,8 @@
+import {registerFeeReminders,processFeeReminders} from './fee-reminders.js';
+import {registerFeePayments,expirePaymentIntents} from './fee-payments.js';
+import {registerFeeDemand} from './fee-demand.js';
+import {registerFeeReadiness} from './fee-readiness.js';
+import { registerFeePlanManagement } from './fee-plan-management.js';
 import {registerPasswordManagement} from './password-management.js';
 import {registerWhatsAppConnection} from './whatsapp-connection.js';
 import {registerWhatsAppTemplates} from './whatsapp-templates.js';
@@ -30,7 +35,9 @@ import {registerPeopleManagement} from './people-management.js';
 import {registerSchoolManagement} from './school-management.js';
 import {registerFeeManagement} from './fee-management.js';
 import {registerFeeParityManagement} from './fee-parity-management.js';
+import {registerExportManagement} from './export-management.js';
 import {registerIdCardManagement} from './idcard-management.js';
+import { registerAgent } from './agent/index.js';
 import {registerEmailDeliveryStatus, scheduledEmailDispatcher} from './email-delivery.js';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -51,6 +58,10 @@ export type { Env } from './context.js';
 const app=new Hono<AppEnv>();
 app.use('*',async(c,next)=>{
   c.set('requestId',crypto.randomUUID());c.header('x-request-id',c.get('requestId'));c.header('X-Content-Type-Options','nosniff');
+  c.header('X-Frame-Options','DENY');
+  c.header('Referrer-Policy','strict-origin-when-cross-origin');
+  c.header('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+  c.header('Strict-Transport-Security','max-age=31536000');
   c.header('Cache-Control','no-store');
   const origin=c.req.header('origin');
   const allowed=(c.env?.ALLOWED_ORIGINS||'https://gurukull.in,https://www.gurukull.in,https://app.gurukull.in').split(',');
@@ -141,11 +152,13 @@ const fees=async(c:ApiContext)=>{
 app.on('GET',['/api/v2/fees/:studentId','/api/v2/fees/paid/:studentId','/api/v2/fees/unpaid/:studentId','/v2/fees/paid/:studentId','/v2/fees/unpaid/:studentId'],requireAuth,fees);
 app.on('GET',['/api/v2/notices','/api/v2/my-school/notices','/v2/my-school/notices','/api/teacher/my-school/notices','/api/portal/notices'],requireAuth,c=>{if(c.req.path.includes('/teacher/'))requireRole(c,'teacher','admin');return memberNotices(c);});
 registerPayrollManagement(app);registerLiveClassManagement(app);registerQuizManagement(app);registerTransportManagement(app);registerStudentLifecycle(app);registerCertificateManagement(app);registerLibraryManagement(app);registerDisciplineManagement(app);registerExamManagement(app);registerInventoryManagement(app);registerReceptionManagement(app);registerLeaveManagement(app);registerStudentWorkspace(app);registerPortalAttendance(app);registerParentManagement(app);registerNoticeManagement(app);registerAcademicWork(app);
-registerAcademicManagement(app);registerProfileManagement(app);registerLocalePreferences(app);registerMemberWorkspace(app);registerMemberAccess(app);registerPeopleManagement(app);registerAvatarManagement(app);registerSchoolManagement(app);registerAdmin(app);registerEnrollment(app);registerAttendance(app);registerSync(app);registerStorage(app);registerFeeManagement(app);registerFeeParityManagement(app);registerIdCardManagement(app);
+registerAcademicManagement(app);registerProfileManagement(app);registerLocalePreferences(app);registerMemberWorkspace(app);registerMemberAccess(app);registerPeopleManagement(app);registerAvatarManagement(app);registerSchoolManagement(app);registerAdmin(app);registerEnrollment(app);registerAttendance(app);registerSync(app);registerStorage(app);registerFeeManagement(app);registerFeePlanManagement(app);
+registerFeeParityManagement(app);registerFeeReminders(app);registerFeePayments(app);registerFeeDemand(app);registerFeeReadiness(app);registerIdCardManagement(app);registerExportManagement(app);
 registerEmailDeliveryStatus(app);
+registerAgent(app);
 app.notFound(async (c) => {
   const assets = (c.env as any)?.ASSETS;
-  if (assets && !c.req.path.startsWith('/api/') && !c.req.path.startsWith('/v2/')) {
+  if (assets && !c.req.path.startsWith('/api/') && !c.req.path.startsWith('/v2/') && !c.req.path.startsWith('/assets/')) {
     return await assets.fetch(c.req.raw);
   }
   return c.json({ error: 'ROUTE_NOT_FOUND', requestId: c.get('requestId') }, 404);
@@ -159,4 +172,4 @@ app.onError((err,c)=>{
   return c.json({error:'SERVICE_UNAVAILABLE',requestId:c.get('requestId')},503);
 });
 // Keep Hono as the fetch handler and add the scheduled outbox drain for Workers.
-export default Object.assign(app, {scheduled: scheduledEmailDispatcher});
+export default Object.assign(app, {scheduled: async (controller:ScheduledController,env:import('./context.js').Env,ctx:ExecutionContext)=>{await scheduledEmailDispatcher(controller,env,ctx);await processFeeReminders(env);await expirePaymentIntents(env);}});

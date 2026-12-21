@@ -89,7 +89,13 @@ export function registerIdCardManagement(app: Hono<AppEnv>) {
         p.blood_group AS bloodGroup,
         p.address,
         p.avatar_r2_key AS avatarKey,
-        u.mobile AS contactNumber, NULL AS guardianContact
+        u.mobile AS contactNumber,
+        (SELECT COALESCE(pu.mobile, pp.contact_mobile)
+         FROM parent_student_links l
+         JOIN users pu ON pu.id = l.parent_user_id AND pu.school_id = l.school_id
+         LEFT JOIN parent_profiles pp ON pp.user_id = pu.id AND pp.school_id = pu.school_id
+         WHERE l.school_id = s.school_id AND l.student_id = s.id
+         ORDER BY l.rowid ASC LIMIT 1) AS guardianContact
       FROM students s
       JOIN users u ON u.id = s.user_id AND u.school_id = s.school_id
       LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = s.school_id
@@ -178,8 +184,8 @@ export function registerIdCardManagement(app: Hono<AppEnv>) {
       bloodGroup: row.bloodGroup || null,
       address: row.address || null,
       guardianContact: row.guardianContact || null, contactNumber: row.contactNumber || null,
-      readyToPrint: !!row.registrationNumber && !!row.fullName,
-      missingFields: [!row.registrationNumber?'registrationNumber':null,!row.fullName?'fullName':null].filter(Boolean)
+      readyToPrint: !!row.registrationNumber && !!row.fullName && !!row.dateOfBirth && !!row.bloodGroup && !!row.contactNumber,
+      missingFields: [!row.registrationNumber?'registrationNumber':null,!row.fullName?'fullName':null,!row.dateOfBirth?'dateOfBirth':null,!row.bloodGroup?'bloodGroup':null,!row.contactNumber?'contactNumber':null].filter(Boolean)
     }));
 
     return c.json({ status: 'success', data: teachers });
@@ -221,8 +227,8 @@ export function registerIdCardManagement(app: Hono<AppEnv>) {
       bloodGroup: row.bloodGroup || null,
       address: row.address || null,
       guardianContact: row.guardianContact || null, contactNumber: row.contactNumber || null,
-      readyToPrint: !!row.registrationNumber && !!row.fullName,
-      missingFields: [!row.registrationNumber?'registrationNumber':null,!row.fullName?'fullName':null].filter(Boolean)
+      readyToPrint: !!row.registrationNumber && !!row.fullName && !!row.dateOfBirth && !!row.bloodGroup,
+      missingFields: [!row.registrationNumber?'registrationNumber':null,!row.fullName?'fullName':null,!row.dateOfBirth?'dateOfBirth':null,!row.bloodGroup?'bloodGroup':null].filter(Boolean)
     }));
 
     return c.json({ status: 'success', data: staffList });

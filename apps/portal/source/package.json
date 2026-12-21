@@ -11,6 +11,10 @@
   "dependencies": {
     "@ant-design/icons": "^5.5.2",
     "@ant-design/plots": "^2.6.8",
+    "@pdfme/common": "6.2.8",
+    "@pdfme/generator": "6.2.8",
+    "@pdfme/schemas": "6.2.8",
+    "@pdfme/ui": "6.2.8",
     "antd": "^5.24.1",
     "avvvatars-react": "^0.4.2",
     "axios": "1.20.0",

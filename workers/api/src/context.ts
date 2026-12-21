@@ -26,6 +26,9 @@ export interface Env extends Partial<ApiBindings> {
   WHATSAPP_GRAPH_API_URL?: string;
   WHATSAPP_PHONE_NUMBER_ID?: string;
   WHATSAPP_PASSWORD_TEMPLATE?: string;
+  WHATSAPP_FEE_TEMPLATE?: string;
+  WHATSAPP_FEE_SENDER_PHONE?: string;
+  RAZORPAY_API_URL?: string;
   WHATSAPP_TEMPLATE_LANGUAGE?: string;
   WHATSAPP_ACCESS_TOKEN?: string;
   WHATSAPP_DEFAULT_COUNTRY_CODE?: string;

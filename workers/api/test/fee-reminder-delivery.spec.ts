@@ -1,43 +1,38 @@
 import {describe,it,expect,vi} from 'vitest';
 import {Hono} from 'hono';
+import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {registerFeeParityManagement} from '../src/fee-parity-management.js';
+import {registerFeeReminders,processFeeReminders} from '../src/fee-reminders.js';
 
-vi.mock('../src/context.js',async importOriginal=>{
- const actual=await importOriginal<typeof import('../src/context.js')>();
- return {...actual,requireAuth:async(c:any,next:any)=>{c.set('user',{id:'admin',school_id:'school',user_type:'admin'});await next();}};
-});
+vi.mock('../src/context.js',async original=>({...await original<typeof import('../src/context.js')>(),requireAuth:async(c:any,next:any)=>{c.set('user',{id:'boundary-admin',school_id:'boundary-school',user_type:'admin'});c.set('school',{timezone:'Asia/Kolkata',name:''});await next();}}));
 
-describe('fee reminder delivery availability',()=>{
- it.each([
-  ['/api/admin/fees/reminders',{invoiceId:'invoice',channel:'whatsapp'}],
-  ['/api/admin/fees/structures/structure/remind-all',{channel:'whatsapp'}],
-  ['/api/admin/fees/reminders',{invoiceId:'invoice',channel:'email'}],
-  ['/api/admin/fees/structures/structure/remind-all',{channel:'sms'}],
- ])('does not record or claim a delivery for %s',async(path,body)=>{
-  const prepare=vi.fn(()=>{throw new Error('Unexpected database access');});
-  const app=new Hono<any>();registerFeeParityManagement(app);
-  const response=await app.request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},{DB:{prepare},WHATSAPP_ACCESS_TOKEN:'configured',WHATSAPP_PHONE_NUMBER_ID:'configured',WHATSAPP_PASSWORD_TEMPLATE:'configured',EMAIL:{}});
-  expect(response.status).toBe(503);
-  expect(await response.json()).toMatchObject({error:'FEE_REMINDER_DELIVERY_UNAVAILABLE'});
-  expect(prepare).not.toHaveBeenCalled();
+describe('fee reminders with empty data, without persisted people or invoices',()=>{
+ it.each(['whatsapp','email','sms'])('does not send or queue %s when no open invoices exist',async channel=>{
+  const run=vi.fn(),batch=vi.fn(),fetcher=vi.spyOn(globalThis,'fetch');
+  const DB={prepare:()=>{const statement={bind:(..._values:any[])=>statement,all:async()=>({success:true,results:[]}),first:async()=>null,run};return statement;},batch};
+  const app=new Hono<any>();registerFeeReminders(app);
+  try{const response=await app.request('/api/admin/fees/reminders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({channel,window:'overdue'})},{DB});expect(response.status).toBe(202);expect(await response.json()).toMatchObject({data:{queued:0,open:0,skipped:0}});expect(batch).not.toHaveBeenCalled();expect(run).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();}finally{fetcher.mockRestore();}
  });
- it('keeps legacy reminder history scoped to the school and marks its delivery unverified',async()=>{
-  const db=new DatabaseSync(':memory:');
-  try{
-   db.exec(`CREATE TABLE fee_reminders(id TEXT, invoice_id TEXT, channel TEXT, recipient TEXT, status TEXT, message TEXT, created_at INTEGER, sent_at INTEGER, student_id TEXT, school_id TEXT);
-    CREATE TABLE students(id TEXT, school_id TEXT, user_id TEXT);
-    CREATE TABLE users(id TEXT, school_id TEXT, full_name TEXT);
-    INSERT INTO students VALUES('s1','school','u1'),('s2','other','u2');
-    INSERT INTO users VALUES('u1','school','Example'),('u2','other','Other');
-    INSERT INTO fee_reminders VALUES('r1','i1','whatsapp','recipient','queued','message',1,1,'s1','school'),('r2','i2','whatsapp','recipient','sent','message',2,2,'s2','other');`);
-   const DB={prepare:(sql:string)=>({bind:(...args:any[])=>({all:async()=>({success:true,results:db.prepare(sql).all(...args)})})})};
-   const app=new Hono<any>();registerFeeParityManagement(app);
-   const response=await app.request('/api/admin/fees/reminders',{}, {DB});
-   expect(response.status).toBe(200);
-   const data=(await response.json() as any).data;
-   expect(data).toHaveLength(1);
-   expect(data[0]).toMatchObject({id:'r1',status:'delivery_unverified',legacyStatus:'queued',sentAt:null});
-  }finally{db.close();}
+ it('serves GET /api/admin/fees/reminders and /summary with 200 on empty migrated schema without provider config',async()=>{
+  const database=new DatabaseSync(':memory:'),fetcher=vi.spyOn(globalThis,'fetch');
+  try{const directory=new URL('../../../migrations/',import.meta.url);for(const name of readdirSync(directory).filter(n=>n.endsWith('.sql')).sort())database.exec(readFileSync(new URL(name,directory),'utf8'));
+   const makeStmt=(sql:string)=>{let values:any[]=[];const stmt={bind:(...v:any[])=>{values=v;return stmt;},all:async()=>({success:true,results:database.prepare(sql).all(...values)}),first:async()=>database.prepare(sql).get(...values)??null,run:async()=>({success:true,meta:database.prepare(sql).run(...values)})};return stmt;};
+   const DB={prepare:makeStmt,batch:async(stmts:any[])=>Promise.all(stmts.map(s=>s.all()))};
+   const app=new Hono<any>();registerFeeReminders(app);
+   const list=await app.request('/api/admin/fees/reminders?per_page=50',{},{DB});
+   expect(list.status).toBe(200);
+   expect(await list.json()).toEqual({data:[],total:0,meta:{page:1,per_page:50}});
+   const summary=await app.request('/api/admin/fees/reminders/summary',{},{DB});
+   expect(summary.status).toBe(200);
+   expect(await summary.json()).toMatchObject({data:{total:0,queued:0,processing:0,sent:0,sentLast24h:0,failed:0,skipped:0,providerNotConfigured:0,openFamilies:0,consentedFamilies:0}});
+   expect(fetcher).not.toHaveBeenCalled();
+  }finally{fetcher.mockRestore();database.close();}
+ });
+ it('runs migration and an empty dispatcher without provider calls or business seeds',async()=>{
+  const database=new DatabaseSync(':memory:'),fetcher=vi.spyOn(globalThis,'fetch');
+  try{const directory=new URL('../../../migrations/',import.meta.url);for(const name of readdirSync(directory).filter(n=>n.endsWith('.sql')).sort())database.exec(readFileSync(new URL(name,directory),'utf8'));
+   const DB={prepare:(sql:string)=>{let values:any[]=[];const stmt={bind:(...v:any[])=>{values=v;return stmt;},all:async()=>({success:true,results:database.prepare(sql).all(...values)}),run:async()=>({success:true,meta:database.prepare(sql).run(...values)})};return stmt;}};
+   expect(await processFeeReminders({DB} as any)).toEqual({sent:0,requeued:0,failed:0,notConfigured:0});expect(fetcher).not.toHaveBeenCalled();expect(database.prepare('SELECT COUNT(*) AS total FROM fee_reminders').get()).toMatchObject({total:0});
+  }finally{fetcher.mockRestore();database.close();}
  });
 });
