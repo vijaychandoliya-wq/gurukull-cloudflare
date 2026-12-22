@@ -23,17 +23,19 @@ import {
   SaveOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { cloneDeep, type Template } from '@pdfme/common';
+import { cloneDeep, type Schema, type Template } from '@pdfme/common';
 import { generate } from '@pdfme/generator';
-import { Designer, Form as PdfmeForm, Viewer } from '@pdfme/ui';
+import { Designer, Form as PdfmeForm } from '@pdfme/ui';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
   CERTIFICATE_PLUGINS,
+  DEFAULT_TEMPLATE_ID,
   clearLocalDraft,
   draftInputs,
   isTemplateDirty,
   loadLocalDraft,
   parseDraft,
+  reconcileDraftInputs,
   saveLocalDraft,
   type SavedLocalDraft,
 } from './pdfmeDraft';
@@ -48,7 +50,26 @@ type DesignerMode = 'design' | 'form' | 'preview';
 type CategoryFilter = 'All' | CertificateTemplateCategory;
 
 const CATEGORY_FILTERS: CategoryFilter[] = ['All', 'Official pdfme', 'Academic', 'Award', 'Formal'];
-const DEFAULT_TEMPLATE_ID = CERTIFICATE_TEMPLATES[0].id;
+const IMPORTED_TEMPLATE_ID = 'imported';
+
+function toReadOnlyPreviewTemplate(template: Template, inputs: Record<string, string>): Template {
+  const cloned = cloneDeep(template);
+  cloned.schemas = cloned.schemas.map((page) =>
+    page.map((field) => {
+      const f = field as Schema & { content?: unknown };
+      if (f.type === 'table') {
+        return { ...f, readOnly: true } as Schema;
+      }
+      const hasValue = Object.prototype.hasOwnProperty.call(inputs, f.name);
+      return {
+        ...f,
+        readOnly: true,
+        content: hasValue ? inputs[f.name] : typeof f.content === 'string' ? f.content : '',
+      } as Schema;
+    }),
+  );
+  return cloned;
+}
 
 function downloadBlob(data: Blob, filename: string): void {
   const url = URL.createObjectURL(data);
@@ -144,7 +165,7 @@ export default function CertificateDesignerDraft() {
   const containerRef = useRef<HTMLDivElement>(null);
   const designerRef = useRef<Designer | null>(null);
   const formRef = useRef<PdfmeForm | null>(null);
-  const viewerRef = useRef<Viewer | null>(null);
+  const previewRef = useRef<PdfmeForm | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const initialEntry = getTemplateById(DEFAULT_TEMPLATE_ID) ?? CERTIFICATE_TEMPLATES[0];
@@ -153,8 +174,10 @@ export default function CertificateDesignerDraft() {
   const templateRef = useRef<Template>(initialTpl);
   const baselineTemplateRef = useRef<Template>(initialTpl);
   const inputsRef = useRef<Record<string, string>>(draftInputs(initialTpl));
+  const activeTemplateIdRef = useRef<string>(initialEntry.id);
 
   const [activeTemplateId, setActiveTemplateId] = useState<string>(initialEntry.id);
+  const [templateVersion, setTemplateVersion] = useState<number>(0);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
   const [mode, setMode] = useState<DesignerMode>('design');
   const [galleryOpen, setGalleryOpen] = useState<boolean>(true);
@@ -174,13 +197,19 @@ export default function CertificateDesignerDraft() {
   );
 
   const activeEntry = useMemo(
-    () => getTemplateById(activeTemplateId) ?? CERTIFICATE_TEMPLATES[0],
+    () => (activeTemplateId === IMPORTED_TEMPLATE_ID ? undefined : getTemplateById(activeTemplateId)),
     [activeTemplateId],
   );
 
+  useEffect(() => {
+    activeTemplateIdRef.current = activeTemplateId;
+  }, [activeTemplateId]);
+
   const syncTemplateFromActiveInstance = (): Template => {
     if (designerRef.current) {
+      const prevTemplate = templateRef.current;
       const raw = designerRef.current.getTemplate();
+      inputsRef.current = reconcileDraftInputs(prevTemplate, raw, inputsRef.current);
       templateRef.current = cloneDeep(raw);
     }
     return templateRef.current;
@@ -191,16 +220,17 @@ export default function CertificateDesignerDraft() {
     return parseDraft(JSON.stringify(raw));
   };
 
-  // Mount/switch @pdfme/ui Designer, Form, or Viewer instance when mode changes.
+  // Mount/switch @pdfme/ui Designer or Form (editable / read-only preview) instance when mode changes.
   useEffect(() => {
     const domContainer = containerRef.current;
     if (!domContainer) return;
 
     const currentTemplate = cloneDeep(templateRef.current);
-    const currentInputs = [{ ...draftInputs(currentTemplate), ...inputsRef.current }];
+    const mergedInputs = { ...draftInputs(currentTemplate), ...inputsRef.current };
+    const currentInputs = [mergedInputs];
     const commonOptions = {
       theme: pdfmeTheme,
-      sidebarOpen: true,
+      sidebarOpen: typeof window === 'undefined' ? true : window.innerWidth >= 960,
     };
 
     if (mode === 'design') {
@@ -211,13 +241,14 @@ export default function CertificateDesignerDraft() {
         options: commonOptions,
       });
       instance.onChangeTemplate((updated) => {
+        inputsRef.current = reconcileDraftInputs(templateRef.current, updated, inputsRef.current);
         templateRef.current = cloneDeep(updated);
-        inputsRef.current = { ...draftInputs(updated), ...inputsRef.current };
         setDirty(isTemplateDirty(updated, baselineTemplateRef.current));
       });
       instance.onSaveTemplate((updated) => {
+        inputsRef.current = reconcileDraftInputs(templateRef.current, updated, inputsRef.current);
         templateRef.current = cloneDeep(updated);
-        const saved = saveLocalDraft(activeTemplateId, updated);
+        const saved = saveLocalDraft(activeTemplateIdRef.current, updated);
         if (saved) {
           baselineTemplateRef.current = cloneDeep(updated);
           setSavedDraft(saved);
@@ -230,7 +261,9 @@ export default function CertificateDesignerDraft() {
       designerRef.current = instance;
       return () => {
         try {
-          templateRef.current = cloneDeep(instance.getTemplate());
+          const latest = instance.getTemplate();
+          inputsRef.current = reconcileDraftInputs(templateRef.current, latest, inputsRef.current);
+          templateRef.current = cloneDeep(latest);
         } catch {
           // Ignore unmount read errors if pdfme already disposed state.
         }
@@ -257,21 +290,22 @@ export default function CertificateDesignerDraft() {
       };
     }
 
-    const instance = new Viewer({
+    // Read-only Preview via PdfmeForm (avoids deprecated @pdfme/ui Viewer warning).
+    const instance = new PdfmeForm({
       domContainer,
-      template: currentTemplate,
+      template: toReadOnlyPreviewTemplate(currentTemplate, mergedInputs),
       inputs: currentInputs,
       plugins: CERTIFICATE_PLUGINS,
       options: { theme: pdfmeTheme },
     });
-    viewerRef.current = instance;
+    previewRef.current = instance;
     return () => {
       instance.destroy();
-      viewerRef.current = null;
+      previewRef.current = null;
     };
-    // Re-create only when mode or theme changes; template updates use updateTemplate().
+    // Re-create on mode/theme change, or when Form/Preview loads a different template.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, pdfmeTheme]);
+  }, [mode, pdfmeTheme, templateVersion]);
 
   const applyTemplateToWorkspace = (nextTemplate: Template, nextTemplateId: string, markClean = true) => {
     const safeClone = cloneDeep(nextTemplate);
@@ -283,14 +317,15 @@ export default function CertificateDesignerDraft() {
       setDirty(isTemplateDirty(safeClone, baselineTemplateRef.current));
     }
     inputsRef.current = draftInputs(safeClone);
+    activeTemplateIdRef.current = nextTemplateId;
     setActiveTemplateId(nextTemplateId);
     setError('');
 
-    if (designerRef.current) {
+    if (mode === 'design' && designerRef.current) {
       designerRef.current.updateTemplate(safeClone);
     } else {
-      // Force Form/Viewer to reflect the newly selected template.
-      setMode('design');
+      // Re-mount Form/Preview in the current mode with the newly selected template.
+      setTemplateVersion((v) => v + 1);
     }
   };
 
@@ -303,9 +338,10 @@ export default function CertificateDesignerDraft() {
     try {
       setError('');
       if (mode === 'design' && designerRef.current) {
+        const prevTemplate = templateRef.current;
         const latest = parseDraft(JSON.stringify(designerRef.current.getTemplate()));
+        inputsRef.current = reconcileDraftInputs(prevTemplate, latest, inputsRef.current);
         templateRef.current = latest;
-        inputsRef.current = { ...draftInputs(latest), ...inputsRef.current };
       }
       setMode(nextMode);
     } catch (e) {
@@ -317,7 +353,7 @@ export default function CertificateDesignerDraft() {
     try {
       setError('');
       const validated = getValidatedCurrentTemplate();
-      const saved = saveLocalDraft(activeTemplateId, validated);
+      const saved = saveLocalDraft(activeTemplateIdRef.current, validated);
       if (!saved) {
         setError('Browser storage is unavailable. Use Export JSON to save your layout.');
         return;
@@ -362,7 +398,7 @@ export default function CertificateDesignerDraft() {
         throw new Error('The draft file is too large (maximum 500 KB).');
       }
       const parsed = parseDraft(await file.text());
-      applyTemplateToWorkspace(parsed, activeTemplateId, false);
+      applyTemplateToWorkspace(parsed, IMPORTED_TEMPLATE_ID, false);
       setDirty(true);
       message.success(`Imported "${file.name}".`);
     } catch (e) {
@@ -373,8 +409,9 @@ export default function CertificateDesignerDraft() {
   };
 
   const handleResetTemplate = () => {
-    applyTemplateToWorkspace(activeEntry.template, activeEntry.id, true);
-    message.info(`Reset to "${activeEntry.name}".`);
+    const target = activeEntry ?? initialEntry;
+    applyTemplateToWorkspace(target.template, target.id, true);
+    message.info(`Reset to "${target.name}".`);
   };
 
   const handleGeneratePdf = async () => {
@@ -464,21 +501,17 @@ export default function CertificateDesignerDraft() {
         >
           {filteredTemplates.map((entry) => {
             const isActive = entry.id === activeTemplateId;
+            const needsConfirm = dirty && !isActive;
             const cardBody = (
-              <div
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
                 aria-pressed={isActive}
-                onKeyDown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && (!dirty || isActive)) {
-                    e.preventDefault();
-                    handleSelectGalleryTemplate(entry);
-                  }
-                }}
-                onClick={() => {
-                  if (!dirty || isActive) handleSelectGalleryTemplate(entry);
-                }}
+                onClick={needsConfirm ? undefined : () => handleSelectGalleryTemplate(entry)}
                 style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  font: 'inherit',
+                  color: 'inherit',
                   border: `1.5px solid ${isActive ? token.colorPrimary : token.colorBorderSecondary}`,
                   borderRadius: 10,
                   padding: 10,
@@ -509,10 +542,10 @@ export default function CertificateDesignerDraft() {
                     {entry.description}
                   </Typography.Text>
                 </Space>
-              </div>
+              </button>
             );
 
-            if (dirty && !isActive) {
+            if (needsConfirm) {
               return (
                 <Popconfirm
                   key={entry.id}
@@ -553,7 +586,11 @@ export default function CertificateDesignerDraft() {
               ]}
             />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {activeEntry.name} ({activeEntry.source})
+              {activeEntry
+                ? `${activeEntry.name} (${activeEntry.source})`
+                : activeTemplateId === IMPORTED_TEMPLATE_ID
+                  ? 'Imported JSON layout (unsaved local draft)'
+                  : `Custom layout (${activeTemplateId})`}
             </Typography.Text>
           </Space>
 

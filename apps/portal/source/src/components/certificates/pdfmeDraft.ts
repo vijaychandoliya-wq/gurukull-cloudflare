@@ -19,6 +19,62 @@ import {
   text,
   time,
 } from '@pdfme/schemas';
+import { CERTIFICATE_TEMPLATES, getTemplateById } from './pdfmeTemplates';
+
+export const DEFAULT_TEMPLATE_ID = CERTIFICATE_TEMPLATES[0].id;
+
+export const LEGACY_DESIGN_MAP: Readonly<Record<string, string>> = {
+  classic: 'classic-border-landscape',
+  gold: 'pdfme-certificate-gold',
+  academic: 'certificate-of-completion',
+  crimson: 'award-merit-landscape',
+  minimal: 'pdfme-certificate-white',
+  royal: 'royal-portrait-honors',
+  modern: 'participation-certificate',
+  deco: 'pdfme-certificate-black',
+  botanical: 'certificate-of-completion',
+  traditional: 'transfer-bonafide-portrait',
+};
+
+/**
+ * Resolves a pdfme template ID or legacy `?design=` query parameter to a valid
+ * template ID in CERTIFICATE_TEMPLATES, falling back to DEFAULT_TEMPLATE_ID.
+ */
+export function resolveTemplateId(idOrLegacy?: string | null): string {
+  if (typeof idOrLegacy !== 'string') return DEFAULT_TEMPLATE_ID;
+  const trimmed = idOrLegacy.trim();
+  if (!trimmed) return DEFAULT_TEMPLATE_ID;
+  if (getTemplateById(trimmed)) return trimmed;
+  const normalized = trimmed.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(LEGACY_DESIGN_MAP, normalized)) {
+    return LEGACY_DESIGN_MAP[normalized];
+  }
+  return DEFAULT_TEMPLATE_ID;
+}
+
+export interface CertificateRecordLike {
+  id?: string | null;
+  certificateNo?: string | null;
+  issueDate?: string | null;
+  studentName?: string | null;
+  admissionNo?: string | null;
+  rollNumber?: string | null;
+  className?: string | null;
+  academicYear?: string | null;
+  schoolName?: string | null;
+  schoolAddress?: string | null;
+  templateName?: string | null;
+  type?: string | null;
+  headerTitle?: string | null;
+  subheader?: string | null;
+  bodyContent?: string | null;
+  footerLeft?: string | null;
+  footerRight?: string | null;
+  reason?: string | null;
+  issuedBy?: string | null;
+  status?: string | null;
+  voidReason?: string | null;
+}
 
 /**
  * Standard Gurukull certificate placeholders.
@@ -96,11 +152,13 @@ export const ALLOWED_SCHEMA_TYPES = new Set<string>([
   'circleMark',
 ]);
 
-const REMOTE_URL_PATTERN = /(^|[\s"'=(])(?:https?:)?\/\//i;
-const EXTERNAL_SVG_REF_PATTERN = /\b(?:href|xlink:href|src)\s*=\s*["']\s*(?:https?:)?\/\//i;
+const DIRECT_URL_PATTERN = /^(?:https?:)?\/\//i;
+const EXTERNAL_SVG_REF_PATTERN = /\b(?:href|xlink:href|src)\s*=\s*["']?\s*(?:https?:)?\/\//i;
+const SVG_DANGEROUS_PATTERN =
+  /<\s*script\b|@import\b|javascript\s*:|\bon\w+\s*=|url\s*\(\s*["']?\s*(?:https?:)?\/\//i;
 
 function isRemoteUrlString(value: unknown): boolean {
-  return typeof value === 'string' && REMOTE_URL_PATTERN.test(value.trim()) && /^(?:https?:)?\/\//i.test(value.trim());
+  return typeof value === 'string' && DIRECT_URL_PATTERN.test(value.trim());
 }
 
 function validateSchemaEntry(schema: unknown, seenNames: Set<string>): void {
@@ -128,8 +186,12 @@ function validateSchemaEntry(schema: unknown, seenNames: Set<string>): void {
     throw new Error(`Field "${s.name}" cannot reference an external image URL.`);
   }
   if (s.type === 'svg' && typeof s.content === 'string') {
-    if (isRemoteUrlString(s.content) || EXTERNAL_SVG_REF_PATTERN.test(s.content)) {
-      throw new Error(`Field "${s.name}" cannot reference external SVG resources.`);
+    if (
+      isRemoteUrlString(s.content) ||
+      EXTERNAL_SVG_REF_PATTERN.test(s.content) ||
+      SVG_DANGEROUS_PATTERN.test(s.content)
+    ) {
+      throw new Error(`Field "${s.name}" contains unsafe or external SVG content.`);
     }
   }
 }
@@ -257,7 +319,14 @@ export function draftInputs(template: Template): Record<string, string> {
       entries.push([f.name, 'VERIFY:CERT-SERIAL-NO']);
     } else if (f.type === 'code128' || f.type === 'ean13') {
       entries.push([f.name, f.type === 'ean13' ? '0000000000000' : 'CERT-SERIAL-NO']);
-    } else if (f.type === 'rectangle' || f.type === 'line' || f.type === 'ellipse') {
+    } else if (
+      f.type === 'rectangle' ||
+      f.type === 'line' ||
+      f.type === 'ellipse' ||
+      f.type === 'image' ||
+      f.type === 'signature' ||
+      f.type === 'svg'
+    ) {
       entries.push([f.name, '']);
     } else if (f.type === 'checkbox') {
       entries.push([f.name, 'false']);
@@ -266,6 +335,97 @@ export function draftInputs(template: Template): Record<string, string> {
     }
   }
   return Object.fromEntries(entries);
+}
+
+function fieldContentKey(field: Schema): string | undefined {
+  const content = (field as Schema & { content?: unknown }).content;
+  return typeof content === 'string' ? content : undefined;
+}
+
+/**
+ * Reconciles Form input values when the template is updated in Designer mode:
+ * - Fields whose `content` changed in Designer take the new template value (including clearing to `''`).
+ * - Newly added fields receive their safe `draftInputs()` default.
+ * - Untouched fields keep the user's existing Form input value.
+ * - Removed fields are dropped.
+ */
+export function reconcileDraftInputs(
+  prevTemplate: Template,
+  nextTemplate: Template,
+  currentInputs: Record<string, string>,
+): Record<string, string> {
+  const nextDefaults = draftInputs(nextTemplate);
+  const prevContents = new Map<string, string | undefined>();
+  for (const field of prevTemplate.schemas.flat()) {
+    prevContents.set(field.name, fieldContentKey(field));
+  }
+  const merged: Record<string, string> = {};
+  for (const field of nextTemplate.schemas.flat()) {
+    const hasPrev = prevContents.has(field.name);
+    const unchangedContent = hasPrev && prevContents.get(field.name) === fieldContentKey(field);
+    if (unchangedContent && Object.prototype.hasOwnProperty.call(currentInputs, field.name)) {
+      merged[field.name] = currentInputs[field.name];
+    } else {
+      merged[field.name] = nextDefaults[field.name];
+    }
+  }
+  return merged;
+}
+
+function cleanText(value?: string | null): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * Maps an existing D1 `certificate_issues` snapshot record into pdfme inputs
+ * for the selected template without fabricating missing fields or altering
+ * the immutable snapshot.
+ */
+export function mapCertificateRecordToPdfmeInputs(
+  record: CertificateRecordLike,
+  template: Template,
+): Record<string, string> {
+  const base = draftInputs(template);
+  const fieldNames = new Set(template.schemas.flat().map((f) => f.name));
+  const hasCoSignatory = fieldNames.has('coSignatoryName');
+
+  const schoolName = cleanText(record.schoolName);
+  const schoolAddress = cleanText(record.schoolAddress);
+  const headerTitle = cleanText(record.headerTitle);
+  const subheader = cleanText(record.subheader);
+  const studentName = cleanText(record.studentName);
+  const className = cleanText(record.className);
+  const rollNumber = cleanText(record.rollNumber);
+  const academicYear = cleanText(record.academicYear);
+  const admissionNo = cleanText(record.admissionNo);
+  const issueDate = cleanText(record.issueDate);
+  const bodyContent = cleanText(record.bodyContent);
+  const certificateNo = cleanText(record.certificateNo);
+  const footerLeft = cleanText(record.footerLeft);
+  const footerRight = cleanText(record.footerRight);
+
+  const semanticValues: Record<string, string> = {
+    schoolName: [schoolName, schoolAddress].filter(Boolean).join('\n'),
+    certificateTitle: [headerTitle, subheader].filter(Boolean).join('\n'),
+    studentName,
+    className: [className, rollNumber ? `Roll ${rollNumber}` : '', academicYear].filter(Boolean).join('  •  '),
+    admissionNo: admissionNo ? `Admission No: ${admissionNo}` : '',
+    issueDate: issueDate ? `Date: ${issueDate}` : '',
+    bodyText: bodyContent,
+    serialNo: certificateNo ? `Serial No: ${certificateNo}` : '',
+    qrCode: certificateNo,
+    signatoryName: footerLeft,
+    signatoryTitle: !hasCoSignatory && footerRight ? footerRight : '',
+    coSignatoryName: hasCoSignatory ? footerRight : '',
+    coSignatoryTitle: '',
+  };
+
+  for (const field of template.schemas.flat()) {
+    if (Object.prototype.hasOwnProperty.call(semanticValues, field.name)) {
+      base[field.name] = semanticValues[field.name];
+    }
+  }
+  return base;
 }
 
 export function isTemplateDirty(a: Template, b: Template): boolean {

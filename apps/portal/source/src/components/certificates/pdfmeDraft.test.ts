@@ -5,12 +5,17 @@ import { PDFDocument } from '@pdfme/pdf-lib';
 import {
   ALLOWED_SCHEMA_TYPES,
   CERTIFICATE_PLUGINS,
+  DEFAULT_TEMPLATE_ID,
   DRAFT_FIELDS,
+  LEGACY_DESIGN_MAP,
   MAX_DRAFT_BYTES,
   draftInputs,
   initialDraft,
   isTemplateDirty,
+  mapCertificateRecordToPdfmeInputs,
   parseDraft,
+  reconcileDraftInputs,
+  resolveTemplateId,
 } from './pdfmeDraft';
 import { CERTIFICATE_TEMPLATES, getTemplateById } from './pdfmeTemplates';
 
@@ -70,6 +75,34 @@ describe('certificate template gallery', () => {
       }
     }
   });
+
+  it('has zero foreground bounding-box overlaps and no thick malformed lines across all 10 templates', () => {
+    const backgroundTypes = new Set(['rectangle', 'line', 'ellipse']);
+    for (const entry of CERTIFICATE_TEMPLATES) {
+      const fields = entry.template.schemas[0];
+      for (const field of fields) {
+        if (field.type === 'line') {
+          expect(
+            field.width > 5 && field.height > 5,
+            `${entry.id} line "${field.name}" has excessive thickness (${field.width}x${field.height}mm)`,
+          ).toBe(false);
+        }
+      }
+      const foreground = fields.filter((f) => !backgroundTypes.has(f.type));
+      for (let i = 0; i < foreground.length; i += 1) {
+        for (let j = i + 1; j < foreground.length; j += 1) {
+          const a = foreground[i];
+          const b = foreground[j];
+          const overlapX = Math.min(a.position.x + a.width, b.position.x + b.width) - Math.max(a.position.x, b.position.x);
+          const overlapY = Math.min(a.position.y + a.height, b.position.y + b.height) - Math.max(a.position.y, b.position.y);
+          expect(
+            overlapX > 0.01 && overlapY > 0.01,
+            `${entry.id}: "${a.name}" (${a.type}) overlaps "${b.name}" (${b.type}) by ${overlapX.toFixed(1)}x${overlapY.toFixed(1)}mm`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
 });
 
 describe('certificate layout drafts & PDF generation', () => {
@@ -106,10 +139,9 @@ describe('certificate layout drafts & PDF generation', () => {
     }
   });
 
-  it('generates real PDFs for official landscape and portrait gallery templates', async () => {
-    const sampleIds = ['pdfme-certificate-black', 'transfer-bonafide-portrait'];
-    for (const id of sampleIds) {
-      const entry = getTemplateById(id)!;
+  it('generates real PDFs for all 10 gallery templates', async () => {
+    expect(CERTIFICATE_TEMPLATES).toHaveLength(10);
+    for (const entry of CERTIFICATE_TEMPLATES) {
       const template = parseDraft(JSON.stringify(entry.template));
       const bytes = await generate({
         template,
@@ -117,10 +149,66 @@ describe('certificate layout drafts & PDF generation', () => {
         plugins: CERTIFICATE_PLUGINS,
       });
       const pdf = await PDFDocument.load(bytes);
-      expect(pdf.getPageCount()).toBe(1);
+      expect(pdf.getPageCount(), entry.id).toBe(1);
       const { width, height } = pdf.getPage(0).getSize();
-      expect(entry.orientation === 'landscape' ? width > height : height > width).toBe(true);
+      expect(entry.orientation === 'landscape' ? width > height : height > width, entry.id).toBe(true);
     }
+  });
+
+  it('returns empty string for empty image, signature, and svg fields and generates PDF without crashing', async () => {
+    const base = initialDraft(true);
+    const withEmptyMedia = parseDraft(
+      JSON.stringify({
+        ...base,
+        schemas: [
+          [
+            ...base.schemas[0],
+            { name: 'schoolLogo', type: 'image', content: '', position: { x: 20, y: 20 }, width: 20, height: 20 },
+            { name: 'principalSig', type: 'signature', content: '', position: { x: 50, y: 20 }, width: 30, height: 15 },
+            { name: 'blankSeal', type: 'svg', content: '', position: { x: 90, y: 20 }, width: 20, height: 20 },
+          ],
+        ],
+      }),
+    );
+    const inputs = draftInputs(withEmptyMedia);
+    expect(inputs.schoolLogo).toBe('');
+    expect(inputs.principalSig).toBe('');
+    expect(inputs.blankSeal).toBe('');
+    const bytes = await generate({
+      template: withEmptyMedia,
+      inputs: [inputs],
+      plugins: CERTIFICATE_PLUGINS,
+    });
+    const pdf = await PDFDocument.load(bytes);
+    expect(pdf.getPageCount()).toBe(1);
+  });
+
+  it('reconciles Designer content edits without clobbering untouched Form inputs', () => {
+    const prev = initialDraft(true);
+    const next = initialDraft(true);
+    next.schemas[0] = next.schemas[0].map((f) =>
+      f.name === 'certificateTitle' ? { ...f, content: 'MERIT AWARD' } : f,
+    );
+    next.schemas[0] = next.schemas[0].filter((f) => f.name !== 'serialNo');
+    next.schemas[0].push({
+      name: 'newSig',
+      type: 'signature',
+      content: '',
+      position: { x: 10, y: 10 },
+      width: 30,
+      height: 15,
+    } as typeof next.schemas[0][number]);
+
+    const currentInputs = {
+      ...draftInputs(prev),
+      studentName: 'Entered Value',
+      certificateTitle: 'Old Title',
+    };
+    const reconciled = reconcileDraftInputs(prev, next, currentInputs);
+    expect(reconciled.studentName).toBe('Entered Value');
+    expect(reconciled.certificateTitle).toBe('MERIT AWARD');
+    expect(reconciled.serialNo).toBeUndefined();
+    expect(reconciled.newSig).toBe('');
   });
 
   it('accepts valid vector/QR/image data-URI schemas', () => {
@@ -187,6 +275,99 @@ describe('certificate layout drafts & PDF generation', () => {
     ).toThrow();
     expect(() => parseDraft(JSON.stringify({ ...base, basePdf: { width: 10, height: 10, padding: [0, 0, 0, 0] } }))).toThrow();
     expect(() => parseDraft(' '.repeat(MAX_DRAFT_BYTES + 1))).toThrow();
+
+    // Unsafe SVG payloads must be rejected for CSP/XSS safety.
+    const unsafeSvgs = [
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://evil.example/a.css";</style></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(https://evil.example/a.svg#g)"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(//evil.example/a.svg#g)"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect width="5" height="5"/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="5" height="5"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>',
+    ];
+    for (const markup of unsafeSvgs) {
+      expect(
+        () =>
+          parseDraft(
+            JSON.stringify({
+              ...base,
+              schemas: [[{ name: 'badSvg', type: 'svg', content: markup, position: { x: 0, y: 0 }, width: 20, height: 20 }]],
+            }),
+          ),
+        markup,
+      ).toThrow();
+    }
+  });
+
+  it('resolves exact template IDs, all 10 legacy aliases, and falls back to DEFAULT_TEMPLATE_ID', () => {
+    expect(DEFAULT_TEMPLATE_ID).toBe(CERTIFICATE_TEMPLATES[0].id);
+    for (const entry of CERTIFICATE_TEMPLATES) {
+      expect(resolveTemplateId(entry.id)).toBe(entry.id);
+    }
+    const legacyKeys = [
+      'classic',
+      'gold',
+      'academic',
+      'crimson',
+      'minimal',
+      'royal',
+      'modern',
+      'deco',
+      'botanical',
+      'traditional',
+    ];
+    for (const key of legacyKeys) {
+      const resolved = resolveTemplateId(key);
+      expect(resolved).toBe(LEGACY_DESIGN_MAP[key]);
+      expect(getTemplateById(resolved), `alias ${key} -> ${resolved}`).toBeDefined();
+    }
+    expect(resolveTemplateId('  CLASSIC  ')).toBe('classic-border-landscape');
+    expect(resolveTemplateId(null)).toBe(DEFAULT_TEMPLATE_ID);
+    expect(resolveTemplateId('')).toBe(DEFAULT_TEMPLATE_ID);
+    expect(resolveTemplateId('unknown-theme')).toBe(DEFAULT_TEMPLATE_ID);
+    expect(resolveTemplateId('toString')).toBe(DEFAULT_TEMPLATE_ID);
+  });
+
+  it('maps D1 certificate snapshot fields cleanly without leaking placeholder titles', () => {
+    const record = {
+      schoolName: 'School Alpha',
+      schoolAddress: 'Address Line',
+      headerTitle: 'BONAFIDE CERTIFICATE',
+      subheader: 'Official Extract',
+      studentName: 'Recipient Name',
+      className: 'Grade 1',
+      rollNumber: '01',
+      academicYear: '2026-27',
+      admissionNo: 'ADM-001',
+      issueDate: '2026-04-01',
+      bodyContent: 'Approved certificate body text.',
+      certificateNo: 'CERT-001',
+      footerLeft: 'Class Teacher',
+      footerRight: 'Principal',
+      status: 'issued',
+    };
+
+    const dualTpl = getTemplateById('pdfme-certificate-black')!.template;
+    const dualInputs = mapCertificateRecordToPdfmeInputs(record, dualTpl);
+    expect(dualInputs.schoolName).toBe('School Alpha\nAddress Line');
+    expect(dualInputs.certificateTitle).toBe('BONAFIDE CERTIFICATE\nOfficial Extract');
+    expect(dualInputs.studentName).toBe('Recipient Name');
+    expect(dualInputs.className).toBe('Grade 1  •  Roll 01  •  2026-27');
+    expect(dualInputs.admissionNo).toBe('Admission No: ADM-001');
+    expect(dualInputs.issueDate).toBe('Date: 2026-04-01');
+    expect(dualInputs.bodyText).toBe('Approved certificate body text.');
+    expect(dualInputs.serialNo).toBe('Serial No: CERT-001');
+    expect(dualInputs.qrCode).toBe('CERT-001');
+    expect(dualInputs.signatoryName).toBe('Class Teacher');
+    expect(dualInputs.coSignatoryName).toBe('Principal');
+    expect(dualInputs.signatoryTitle).toBe('');
+    expect(dualInputs.coSignatoryTitle).toBe('');
+
+    const singleTpl = getTemplateById('classic-border-landscape')!.template;
+    const singleInputs = mapCertificateRecordToPdfmeInputs(record, singleTpl);
+    expect(singleInputs.signatoryName).toBe('Class Teacher');
+    expect(singleInputs.signatoryTitle).toBe('Principal');
   });
 
   it('detects template changes accurately with isTemplateDirty', () => {
