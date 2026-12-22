@@ -60,7 +60,7 @@ function downloadBlob(data: Blob, filename: string): void {
 }
 
 function buildPdfmeTheme(isDark: boolean): Record<string, unknown> {
-  // @pdfme/ui calls structuredClone on options, so theme must be plain JSON only (no algorithm functions).
+  // @pdfme/ui calls structuredClone on options; keep theme plain JSON (no algorithm fns, v2).
   const config: ThemeConfig = {
     token: {
       colorPrimary: '#2563eb',
