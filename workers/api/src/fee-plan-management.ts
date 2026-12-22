@@ -29,7 +29,7 @@ export function eligibleFeesSql() { return `SELECT s.id AS studentId,f.id AS str
  AND f.archived_at IS NULL AND f.status='active' AND s.status='active' AND u.status='active'
  AND (f.class_id IS NULL OR f.class_id=s.class_id) AND (f.section_id IS NULL OR f.section_id=s.section_id)
  AND (f.is_optional=0 OR f.fee_group_id IN (SELECT value FROM json_each(?)))
- AND NOT EXISTS(SELECT 1 FROM fee_invoices i WHERE i.school_id=f.school_id AND i.structure_id=f.id AND i.student_id=s.id)
+ AND NOT EXISTS(SELECT 1 FROM fee_invoices i WHERE i.school_id=f.school_id AND i.student_id=s.id AND i.status!='cancelled' AND (i.structure_id=f.id OR (i.structure_id IS NULL AND i.academic_year_id=f.academic_year_id AND i.fee_group_id=f.fee_group_id AND i.due_on=f.due_on)))
  ORDER BY s.id,f.id LIMIT 5001`; }
 type Eligible = { studentId: string; structureId: string; version: number; amountMinor: number; studentName: string; admissionNo: string; className: string; sectionName: string; feeName: string };
 const signatureSql = `SELECT COALESCE(group_concat(studentId||':'||structureId||':'||version||':'||amountMinor,'|'),'') FROM (${eligibleFeesSql()})`;
