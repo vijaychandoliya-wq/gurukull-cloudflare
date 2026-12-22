@@ -60,8 +60,8 @@ function downloadBlob(data: Blob, filename: string): void {
 }
 
 function buildPdfmeTheme(isDark: boolean): Record<string, unknown> {
+  // @pdfme/ui calls structuredClone on options, so theme must be plain JSON only (no algorithm functions).
   const config: ThemeConfig = {
-    algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
       colorPrimary: '#2563eb',
       colorPrimaryBg: isDark ? '#1e293b' : '#eaf2ff',
