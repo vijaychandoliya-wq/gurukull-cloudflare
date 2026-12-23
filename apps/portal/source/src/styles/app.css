@@ -1,5 +1,12 @@
 .gk-shell { min-width: 0; min-height: 100vh; overflow-x: hidden; }
 .gk-login-page { width: 100%; min-width: 0; min-height: 100vh; display: grid; grid-template-columns: minmax(420px, 1.08fr) minmax(480px, .92fr); overflow-x: hidden; background: #f5f7fb; }
+@media (max-width: 920px) {
+  .gk-login-page { grid-template-columns: 1fr; }
+  .gk-login-brand-panel { min-height: auto; max-height: 50vh; overflow-y: auto; }
+  .gk-login-form-panel { min-height: auto; padding: 32px 20px; }
+  .gk-login-mobile-brand { display: block; margin-bottom: 16px; }
+  .gk-login-card .gk-login-back { margin-bottom: 24px; }
+}
 .gk-login-brand-panel { position: relative; min-height: 100vh; overflow: hidden; color: #fff; background: linear-gradient(145deg, #0b2456 0%, #123d91 52%, #2563eb 100%); }
 .gk-login-brand-panel::before { position: absolute; inset: 0; content: ''; opacity: .16; background-image: linear-gradient(rgba(255,255,255,.22) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.22) 1px, transparent 1px); background-size: 44px 44px; mask-image: linear-gradient(to bottom right, #000, transparent 72%); }
 .gk-login-orb { position: absolute; border-radius: 999px; filter: blur(2px); pointer-events: none; }
@@ -383,6 +390,8 @@ html[dir='rtl'] .gk-login-appearance { left: 28px; right: auto; }
 
 /* Shared portal UX: scoped surfaces, reachable actions and responsive form layout. */
 .gk-breadcrumb { margin-bottom: 20px; }
+.gk-page-back { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 16px; }
+@media print { .gk-page-back { display: none !important; } }
 .gk-skip-link { position: fixed; top: -100px; left: 16px; z-index: 2000; padding: 12px 20px; color: var(--gk-text-primary); background: var(--gk-surface-raised); border: 2px solid var(--gk-focus); border-radius: 8px; }
 .gk-skip-link:focus { top: 8px; }
 .gk-record-header { padding: 24px; border: 1px solid var(--gk-border); border-radius: 12px; background: var(--gk-surface); }
@@ -438,6 +447,25 @@ html[dir='rtl'] .gk-login-appearance { left: 28px; right: auto; }
 .gk-login-page.gk-platform-login{display:flex;align-items:center;justify-content:center;min-height:100dvh;}
 .gk-platform-login .gk-login-form-panel{flex:1;max-width:720px;padding:32px;}
 @media(max-width:767px){.gk-platform-header{height:auto;min-height:64px;line-height:normal;flex-wrap:wrap;gap:12px;padding:16px!important}.gk-platform-header>.ant-space{flex-wrap:wrap}.gk-platform-login .gk-login-form-panel{padding:24px 16px}}
+
+/* Fees setup follows the dependency order; operational controls stay compact. */
+.gk-fee-setup-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
+.gk-fee-setup-grid > div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; border-inline-start: 2px solid var(--gk-border); padding-inline-start: 16px; }
+.gk-fee-setup-grid > .is-complete { border-color: #16a34a; }
+.gk-fee-step-number { display: grid; place-items: center; width: 28px; height: 28px; margin-bottom: 4px; border-radius: 50%; background: var(--gk-surface-inset); color: var(--gk-text-secondary); font-weight: 700; }
+.gk-fee-setup-grid .is-complete .gk-fee-step-number { background: #dcfce7; color: #166534; }
+.gk-fee-setup-grid .ant-btn { padding-inline: 0; height: auto; white-space: normal; text-align: start; }
+.gk-fee-filters { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.gk-fee-filters > .ant-input-search { flex: 2 1 240px; }
+.gk-fee-filters > .ant-select { flex: 1 1 150px; min-width: 140px; }
+.gk-fee-filters > .ant-picker { flex: 1 1 260px; }
+.gk-fee-line-item { background: var(--gk-surface-inset); border: 1px solid var(--gk-border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+.gk-fee-line-item .ant-form-item { margin-bottom: 12px; }
+.gk-fee-builder-total { padding: 18px; margin-bottom: 20px; border-radius: 10px; background: var(--gk-surface-inset); border: 1px solid var(--gk-border); }
+.gk-fee-builder-total .ant-typography { margin: 0; }
+.gk-fee-reminder-summary, .gk-fee-number-preview { padding: 12px 0; }
+@media (max-width: 1000px) { .gk-fee-setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .gk-fee-setup-grid { grid-template-columns: 1fr; } .gk-fee-page .ant-card-head { padding: 12px 16px; } .gk-fee-page .ant-card-head-wrapper { flex-wrap: wrap; gap: 10px; } .gk-fee-page .ant-card-extra { margin-inline-start: 0; } }
 
 /* Keep navigation independent from preferences on small screens. */
 @media(max-width:767px){

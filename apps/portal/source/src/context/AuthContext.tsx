@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useMemo, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import {useLanguage} from '../i18n/LanguageProvider';
 import { apiClient, API, TOKEN_KEY, SCHOOL_CODE_KEY, clearPortalSession } from '../services/api';
+import { applyFavicon } from '../utils/schoolLogo';
 
 export type RoleType =
   | 'superadmin'
@@ -45,6 +46,22 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const USER_KEY = 'gurukul_user';
+type SchoolIdentity = { name: string | null; academicYear: string | null; logo: string | null };
+const EMPTY_SCHOOL: SchoolIdentity = { name: null, academicYear: null, logo: null };
+
+function mergeSchoolIdentity(current: SchoolIdentity, raw: Record<string, any>): SchoolIdentity {
+  return {
+    name: raw.name !== undefined ? (raw.name ?? null) : current.name,
+    academicYear: raw.academicYear !== undefined ? (raw.academicYear ?? null) : current.academicYear,
+    logo: 'logo' in raw ? (raw.logo ?? null) : current.logo,
+  };
+}
+
+function readSchoolPayload(response: any): Record<string, any> | null {
+  const payload = response?.data?.data;
+  const candidate = payload?.school ?? payload;
+  return candidate && typeof candidate === 'object' ? candidate : null;
+}
 
 function readStoredUser(): UserProfile | null {
   try {
@@ -67,35 +84,72 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [schoolCode, setSchoolCode] = useState<string | null>(
     () => localStorage.getItem(SCHOOL_CODE_KEY)
   );
-  const [school, setSchool] = useState<{ name: string | null; academicYear: string | null; logo: string | null }>(
+  const [school, setSchool] = useState<SchoolIdentity>(
     () => {
       try {
-        return JSON.parse(localStorage.getItem('gurukul_school') || 'null') ?? { name: null, academicYear: null, logo: null };
+        return JSON.parse(localStorage.getItem('gurukul_school') || 'null') ?? EMPTY_SCHOOL;
       } catch {
-        return { name: null, academicYear: null, logo: null };
+        return EMPTY_SCHOOL;
       }
     }
   );
+  const sessionGeneration = useRef(0);
+
+  const persistSchool = useCallback((updater: (current: SchoolIdentity) => SchoolIdentity) => {
+    setSchool((current) => {
+      const next = updater(current);
+      localStorage.setItem('gurukul_school', JSON.stringify(next));
+      applyFavicon(next.logo);
+      return next;
+    });
+  }, []);
+
+  const fetchSchoolIdentity = useCallback(async (preferOptions: boolean) => {
+    if (preferOptions) {
+      try {
+        const opts = await apiClient.get(API.idCardOptionsApi);
+        const s = readSchoolPayload(opts);
+        if (s) return s;
+      } catch {
+        // Non-admin accounts or setup sessions fall through to school details.
+      }
+    }
+    const details = await apiClient.get(API.schoolDetails);
+    return readSchoolPayload(details);
+  }, []);
 
   const {restoreAccountLocale}=useLanguage();
+  useEffect(() => {
+    if (!user) return;
+    applyFavicon(school.logo);
+  }, [user, school.logo]);
+
   useEffect(()=>{
     if(!user?.id||!schoolCode)return;
     let active=true;
+    const generation=sessionGeneration.current;
     apiClient.get(API.localePreferenceApi).then(response=>{
-      if(active&&response.data?.data?.localeTag)restoreAccountLocale(response.data.data.localeTag);
+      if(active&&generation===sessionGeneration.current&&response.data?.data?.localeTag)restoreAccountLocale(response.data.data.localeTag);
     }).catch(()=>{/* Optional preference lookup must not prevent sign-in. */});
+    apiClient.get(API.schoolDetails).then(response=>{
+      const s=readSchoolPayload(response);
+      if(active&&generation===sessionGeneration.current&&s)persistSchool(current=>mergeSchoolIdentity(current,s));
+    }).catch(()=>{/* Optional school branding lookup must not prevent sign-in. */});
     return ()=>{active=false;};
-  },[user?.id,schoolCode,restoreAccountLocale]);
+  },[user?.id,schoolCode,restoreAccountLocale,persistSchool]);
 
   const login = useCallback(
     async (code: string, identifier: string, password: string) => {
       const normalisedCode = code.trim().toUpperCase();
 
       // A new sign-in cannot inherit the previous actor's profile or school branding.
+      sessionGeneration.current += 1;
+      const generation = sessionGeneration.current;
       clearPortalSession();
+      applyFavicon(null);
       setUser(null);
       setSchoolCode(null);
-      setSchool({ name: null, academicYear: null, logo: null });
+      setSchool(EMPTY_SCHOOL);
 
       // Set before the call so the request interceptor can resolve the tenant.
       localStorage.setItem(SCHOOL_CODE_KEY, normalisedCode);
@@ -115,52 +169,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         setSchoolCode(normalisedCode);
         setUser(profile);
-        if(response.data.school){const identity={name:response.data.school.name,academicYear:null,logo:null};setSchool(identity);localStorage.setItem('gurukul_school',JSON.stringify(identity));}
+        if (response.data.school) {
+          const identity: SchoolIdentity = {
+            name: response.data.school.name ?? null,
+            academicYear: null,
+            logo: response.data.school.logo ?? null,
+          };
+          setSchool(identity);
+          localStorage.setItem('gurukul_school', JSON.stringify(identity));
+          applyFavicon(identity.logo);
+        }
 
-        // School identity for the sidebar header. Best-effort: a failure here
+        // School identity for the sidebar header and favicon. Best-effort: a failure here
         // must not block a successful sign-in.
         try {
-          const opts = await apiClient.get(API.idCardOptionsApi);
-          const s = opts.data.data.school;
-          const info = { name: s.name ?? null, academicYear: s.academicYear ?? null, logo: s.logo ?? null };
-          localStorage.setItem('gurukul_school', JSON.stringify(info));
-          setSchool(info);
+          const s = await fetchSchoolIdentity(true);
+          if (generation === sessionGeneration.current && s) {
+            persistSchool((current) => mergeSchoolIdentity(current, s));
+          }
         } catch {
           // Sidebar falls back to the generic product name.
         }
       } catch (error) {
         clearPortalSession();
+        applyFavicon(null);
         setUser(null);
         throw error;
       }
     },
-    []
+    [fetchSchoolIdentity, persistSchool]
   );
 
   const logout = useCallback(async () => {
+    sessionGeneration.current += 1;
     try {
       await apiClient.post(API.logout);
     } catch {
       // Server-side revocation is best-effort; clear locally regardless.
     }
     clearPortalSession();
+    applyFavicon(null);
     setUser(null);
     setSchoolCode(null);
-    setSchool({ name: null, academicYear: null, logo: null });
+    setSchool(EMPTY_SCHOOL);
   }, []);
 
   /** Re-reads school identity so a logo change shows without signing out. */
   const refreshSchool = useCallback(async () => {
+    const generation = sessionGeneration.current;
     try {
-      const res = await apiClient.get(API.idCardOptionsApi);
-      const s = res.data.data.school;
-      const info = { name: s.name ?? null, academicYear: s.academicYear ?? null, logo: s.logo ?? null };
-      localStorage.setItem('gurukul_school', JSON.stringify(info));
-      setSchool(info);
+      const s = await fetchSchoolIdentity(true);
+      if (generation === sessionGeneration.current && s) {
+        persistSchool((current) => mergeSchoolIdentity(current, s));
+      }
     } catch {
       // Leave the cached values in place.
     }
-  }, []);
+  }, [fetchSchoolIdentity, persistSchool]);
 
   const hasRole = useCallback(
     (...roles: RoleType[]) => !!user && roles.some((r) => user.roles?.includes(r)),

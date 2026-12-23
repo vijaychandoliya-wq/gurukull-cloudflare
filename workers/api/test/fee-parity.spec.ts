@@ -44,3 +44,27 @@ describe('fee structure ledger query',()=>{
   }finally{database.close();}
  });
 });
+
+// Compiles every ledger INSERT in the parity module against the empty migrated schema; a column/value mismatch fails at prepare time.
+describe('fee ledger inserts in the parity module',()=>{
+ it('compile against the migrated schema (receipt adjustment replacement included)',()=>{
+  const source=readFileSync(new URL('../src/fee-parity-management.ts',import.meta.url),'utf8');
+  const statements=[...source.matchAll(/prepare\(`(INSERT INTO fee_ledger_entries[^`]*)`\)/g)].map(m=>m[1]);
+  expect(statements.length).toBeGreaterThanOrEqual(3);
+  const database=new DatabaseSync(':memory:');
+  try{
+   const directory=new URL('../../../migrations/',import.meta.url);
+   for(const name of readdirSync(directory).filter(name=>name.endsWith('.sql')).sort())database.exec(readFileSync(new URL(name,directory),'utf8'));
+   for(const sql of statements)expect(()=>database.prepare(sql)).not.toThrow();
+   const replacement=statements.find(sql=>sql.includes("'collection',?,?,?,?,?,?,?,unixepoch() FROM fee_ledger_entries"))!;
+   expect(replacement).toContain('SELECT ?,school_id,invoice_id');
+  }finally{database.close();}
+ });
+ it('keeps opening-balance structures out of class-wide assignment and the structure list',()=>{
+  const parity=readFileSync(new URL('../src/fee-parity-management.ts',import.meta.url),'utf8');
+  const plans=readFileSync(new URL('../src/fee-plan-management.ts',import.meta.url),'utf8');
+  expect(parity).toContain("fg.name<>'Migration & Arrears'");
+  expect(plans).toContain("g.name<>'Migration & Arrears'");
+  expect(parity).toMatch(/INSERT INTO fee_structures[^`]*'inactive'/);
+ });
+});

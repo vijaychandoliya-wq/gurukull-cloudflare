@@ -27,7 +27,7 @@ import {
   SearchOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation,useNavigate, useSearchParams } from 'react-router-dom';
 import { apiClient, API, withId } from '../services/api';
 import {PersonFormDrawer} from '../components/PersonFormDrawer';
 import {AuthenticatedAvatar} from '../components/UserAvatar';
@@ -94,6 +94,7 @@ const statusColor: Record<string, string> = {
 
 export const StudentsPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [urlQuery,setUrlQuery]=useSearchParams();
   const [personFormOpen,setPersonFormOpen]=useState(false);
   const [form] = Form.useForm<Filters>();
@@ -208,7 +209,7 @@ export const StudentsPage: React.FC = () => {
             <Button
               type="link"
               style={{ padding: 0, height: 'auto' }}
-              onClick={() => navigate(`/students/${record.id}`)}
+              onClick={() => navigate(`/students/${record.id}`,{state:{returnTo:location.pathname+location.search}})}
             >
               {record.fullName || record.name}
             </Button>
@@ -359,11 +360,11 @@ export const StudentsPage: React.FC = () => {
           studentDetail
             ? [
                 <Button key="close" onClick={() => setDetailOpen(false)}>Close</Button>,
-                <Button key="edit" onClick={() => navigate(`/students/${studentDetail.id}?edit=1`)}>Edit</Button>,
+                <Button key="edit" onClick={() => navigate(`/students/${studentDetail.id}?edit=1`,{state:{returnTo:location.pathname+location.search}})}>Edit</Button>,
                 <Button
                   key="profile"
                   type="primary"
-                  onClick={() => navigate(`/students/${studentDetail.id}`)}
+                  onClick={() => navigate(`/students/${studentDetail.id}`,{state:{returnTo:location.pathname+location.search}})}
                 >
                   Full profile
                 </Button>,

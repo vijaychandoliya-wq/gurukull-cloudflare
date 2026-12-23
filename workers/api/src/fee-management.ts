@@ -14,13 +14,25 @@ export const feeGroupInput = z.object({
 }).strict();
 
 export const feeInvoiceInput=z.object({studentId:requiredText(100),feeGroupId:requiredText(100),amountMinor:z.number().int().positive().max(1000000000000),dueDate:dateInput}).strict();
-export const feePaymentInput=z.object({invoiceId:requiredText(100),version:z.number().int().positive(),amountMinor:z.number().int().positive().max(1000000000000),concessionMinor:z.number().int().min(0).max(1000000000000),paymentMode:z.enum(['cash','cheque','bank_transfer','upi','card']),transactionRef:nullableText(100),paidOn:dateInput,remarks:requiredText(500)}).strict().refine(v=>v.paymentMode==='cash'||!!v.transactionRef,{path:['transactionRef'],message:'Enter the actual non-cash transaction reference.'});
+export const feePaymentInput=z.object({invoiceId:requiredText(100),version:z.number().int().positive(),amountMinor:z.number().int().min(0).max(1000000000000),concessionMinor:z.number().int().min(0).max(1000000000000),paymentMode:z.enum(['cash','cheque','bank_transfer','upi','card']),transactionRef:nullableText(100),paidOn:dateInput,remarks:requiredText(500)}).strict().refine(v=>v.amountMinor>0||v.concessionMinor>0,{path:['amountMinor'],message:'Enter an amount received or a concession greater than zero.'}).refine(v=>v.amountMinor===0||v.paymentMode==='cash'||!!v.transactionRef,{path:['transactionRef'],message:'Enter the actual non-cash transaction reference.'});
 export const financePolicyInput=z.object({invoicePrefix:requiredText(30).regex(/^[A-Za-z0-9/_-]+$/),receiptPrefix:requiredText(30).regex(/^[A-Za-z0-9/_-]+$/),numberWidth:z.number().int().min(1).max(12),nextInvoiceNumber:z.number().int().min(1).max(999999999999),nextReceiptNumber:z.number().int().min(1).max(999999999999),version:z.number().int().min(0)}).strict().refine(v=>v.invoicePrefix!==v.receiptPrefix,{path:['receiptPrefix'],message:'Use different actual prefixes.'});
 export function feeBalance(amount:number,paid:number,concession:number){if(![amount,paid,concession].every(v=>Number.isSafeInteger(v)&&v>=0)||paid+concession>amount)return null;return amount-paid-concession;}
 type Policy={currency:string;version:number};
 async function policy(c:ApiContext,year:string){const p=await db(c).prepare('SELECT p.* FROM finance_policy p JOIN school_configuration cfg ON cfg.school_id=p.school_id AND cfg.currency=p.currency WHERE p.school_id=? AND p.academic_year_id=?').bind(c.get('user').school_id,year).first<Policy>();if(!p)fail(409,'ACTUAL_FINANCE_POLICY_REQUIRED','Save the actual invoice and receipt numbering policy first.');return p;}
 function policyGuard(c:ApiContext,year:string,p:Policy,g:string){return guard(c,'EXISTS(SELECT 1 FROM finance_policy p JOIN school_configuration cfg ON cfg.school_id=p.school_id AND cfg.currency=p.currency WHERE p.school_id=? AND p.academic_year_id=? AND p.version=? AND p.currency=?)',[c.get('user').school_id,year,p.version,p.currency],g);}
 const receiptSelect=`SELECT l.id,l.invoice_id AS invoiceId,i.invoice_no AS invoiceNo,l.receipt_no AS receiptNo,l.entry_type AS entryType,l.amount_minor AS amountMinor,l.concession_minor AS concessionMinor,l.currency,l.payment_mode AS paymentMode,l.transaction_ref AS transactionRef,l.paid_on AS paidOn,l.remarks,l.reverses_id AS reversesId,(SELECT r.id FROM fee_ledger_entries r WHERE r.school_id=l.school_id AND r.reverses_id=l.id) AS reversedBy,u.full_name AS studentName,s.admission_no AS admissionNo,g.name AS feeName,a.full_name AS recordedBy FROM fee_ledger_entries l JOIN fee_invoices i ON i.id=l.invoice_id AND i.school_id=l.school_id JOIN students s ON s.id=l.student_id AND s.school_id=l.school_id JOIN users u ON u.id=s.user_id AND u.school_id=s.school_id JOIN users a ON a.id=l.created_by AND a.school_id=l.school_id JOIN fee_groups g ON g.id=i.fee_group_id AND g.school_id=i.school_id`;
+
+export function invoiceFilters(query: Record<string,string>, schoolId: string, yearId: string) {
+  const v = parse(z.object({ q:z.string().trim().max(100).refine(v=>new TextEncoder().encode(v).length<=48,'Use a shorter name, admission number or invoice number.').optional(), classId:z.string().max(100).optional(), sectionId:z.string().max(100).optional(), feeGroupId:z.string().max(100).optional(), status:z.enum(['unpaid','partially_paid','paid','cancelled','overdue']).optional(), from:dateInput.optional(), to:dateInput.optional() }).refine(v=>!v.from||!v.to||v.from<=v.to,{message:'Date range is invalid.'}),query);
+  const parts=['fi.school_id=?','fi.academic_year_id=?'], values: unknown[]=[schoolId,yearId];
+  if(v.q){parts.push('(u.full_name LIKE ? OR s.admission_no LIKE ? OR fi.invoice_no LIKE ?)');values.push(...Array(3).fill('%'+v.q+'%'));}
+  for(const [value,column] of [[v.classId,'s.class_id'],[v.sectionId,'s.section_id'],[v.feeGroupId,'fi.fee_group_id']] as const)if(value){parts.push(column+'=?');values.push(value);}
+  if(v.status==='overdue')parts.push("fi.status!='cancelled' AND fi.due_on<date('now') AND fi.amount_paise-fi.paid_minor-fi.concession_minor>0");
+  else if(v.status){parts.push('fi.status=?');values.push(v.status);}
+  if(v.from){parts.push('fi.due_on>=?');values.push(v.from);}if(v.to){parts.push('fi.due_on<=?');values.push(v.to);}
+  return {sql:parts.join(' AND '),values};
+}
+
 export function registerFeeManagement(app: Hono<AppEnv>) {
   app.get('/api/portal/student-fees',requireAuth,async c=>{const u=requireRole(c,'admin','parent','student'),s=await scopedStudent(c,c.req.query('studentId')||(u.user_type==='student'?u.id:undefined)),v=directoryInput(c.req.query()),r=await db(c).batch([db(c).prepare('SELECT COUNT(*) AS total FROM fee_invoices WHERE school_id=? AND student_id=?').bind(u.school_id,s.id),db(c).prepare('SELECT i.id,i.invoice_no AS invoiceNo,g.name AS feeName,i.amount_paise AS amountMinor,i.paid_minor AS paidMinor,i.concession_minor AS concessionMinor,i.amount_paise-i.paid_minor-i.concession_minor AS balanceMinor,i.currency,i.due_on AS dueDate,i.status FROM fee_invoice_balances i JOIN fee_groups g ON g.id=i.fee_group_id AND g.school_id=i.school_id WHERE i.school_id=? AND i.student_id=? ORDER BY i.due_date DESC,i.id LIMIT ? OFFSET ?').bind(u.school_id,s.id,v.perPage,v.offset)]);if(r.some(v=>!v.success))fail(503,'FEES_READ_FAILED');for(const row of r[1].results as Record<string,unknown>[])if(feeBalance(Number(row.amountMinor),Number(row.paidMinor),Number(row.concessionMinor))===null)fail(503,'LEDGER_RECONCILIATION_REQUIRED');return c.json({data:r[1].results,total:(r[0].results[0] as {total:number}).total});});
   // 1. List Invoices with student details and payment totals
@@ -28,13 +40,15 @@ export function registerFeeManagement(app: Hono<AppEnv>) {
     const u = requireRole(c, 'admin');
     const input = directoryInput(c.req.query());
     const schoolId = u.school_id;
+    const year = await workflowYear(c);
+    const filters = invoiceFilters(c.req.query(), schoolId, year.id);
 
     const countSql = `
       SELECT COUNT(*) AS total
       FROM fee_invoice_balances fi
       JOIN students s ON s.id = fi.student_id AND s.school_id = fi.school_id
       JOIN users u ON u.id = s.user_id AND u.school_id = fi.school_id
-      WHERE fi.school_id = ?
+      WHERE ${filters.sql}
     `;
 
     const listSql = `
@@ -51,7 +65,7 @@ export function registerFeeManagement(app: Hono<AppEnv>) {
         s.admission_no AS admissionNo,
         s.roll_no AS rollNo,
         u.full_name AS studentName,
-        cl.name || ' - ' || sec.name AS className,
+        COALESCE(cl.name,'') || CASE WHEN sec.name IS NOT NULL THEN ' · '||sec.name ELSE '' END AS className,
         fi.paid_minor AS paidAmountPaise
       FROM fee_invoice_balances fi
       JOIN fee_groups fg ON fg.id = fi.fee_group_id AND fg.school_id = fi.school_id
@@ -59,15 +73,15 @@ export function registerFeeManagement(app: Hono<AppEnv>) {
       JOIN users u ON u.id = s.user_id AND u.school_id = fi.school_id
       LEFT JOIN classes cl ON cl.id = s.class_id AND cl.school_id = fi.school_id
       LEFT JOIN sections sec ON sec.id = s.section_id AND sec.school_id = fi.school_id
-      WHERE fi.school_id = ?
+      WHERE ${filters.sql}
       GROUP BY fi.id
       ORDER BY fi.created_at DESC
       LIMIT ? OFFSET ?
     `;
 
     const results = await db(c).batch<Record<string, unknown>>([
-      db(c).prepare(countSql).bind(schoolId),
-      db(c).prepare(listSql).bind(schoolId, input.perPage, input.offset)
+      db(c).prepare(countSql).bind(...filters.values),
+      db(c).prepare(listSql).bind(...filters.values, input.perPage, input.offset)
     ]);
 
     if (results.some(r => !r.success)) fail(503, 'FEES_READ_FAILED');
@@ -107,7 +121,7 @@ export function registerFeeManagement(app: Hono<AppEnv>) {
     const result = await db(c).prepare(`
       SELECT id, name, description, created_at AS createdAt
       FROM fee_groups
-      WHERE school_id = ?
+      WHERE school_id = ? AND archived_at IS NULL
       ORDER BY name ASC
     `).bind(u.school_id).all();
 
@@ -115,7 +129,7 @@ export function registerFeeManagement(app: Hono<AppEnv>) {
     return c.json({ data: result.results });
   });
 
-  app.get('/api/admin/fees/policy',requireAuth,async c=>{const u=requireRole(c,'admin'),r=await db(c).prepare(`SELECT p.currency,p.invoice_prefix AS invoicePrefix,p.receipt_prefix AS receiptPrefix,p.number_width AS numberWidth,p.next_invoice_number AS nextInvoiceNumber,p.next_receipt_number AS nextReceiptNumber,p.version FROM finance_policy p JOIN academic_years y ON y.id=p.academic_year_id AND y.school_id=p.school_id AND y.is_current=1 WHERE p.school_id=?`).bind(u.school_id).first();return c.json({data:r});});
+  app.get('/api/admin/fees/policy',requireAuth,async c=>{const u=requireRole(c,'admin'),r=await db(c).prepare(`SELECT p.currency,p.invoice_prefix AS invoicePrefix,p.receipt_prefix AS receiptPrefix,p.number_width AS numberWidth,p.next_invoice_number AS nextInvoiceNumber,p.next_receipt_number AS nextReceiptNumber,p.version,EXISTS(SELECT 1 FROM fee_invoices i WHERE i.school_id=p.school_id AND i.academic_year_id=p.academic_year_id) AS locked FROM finance_policy p JOIN academic_years y ON y.id=p.academic_year_id AND y.school_id=p.school_id AND y.is_current=1 WHERE p.school_id=?`).bind(u.school_id).first();return c.json({data:r});});
   app.put('/api/admin/fees/policy',requireAuth,async c=>{const u=requireRole(c,'admin'),v=parse(financePolicyInput,await readBody(c)),year=await workflowYear(c),cfg=await db(c).prepare('SELECT currency FROM school_configuration WHERE school_id=?').bind(u.school_id).first<{currency:string}>(),g=crypto.randomUUID();if(!cfg)fail(409,'SCHOOL_SETUP_REQUIRED');return c.json(await command(c,'finance.policy',v,()=>[workflowYearGuard(c,year.id,g),guard(c,`NOT EXISTS(SELECT 1 FROM fee_invoices WHERE school_id=? AND academic_year_id=?) AND COALESCE((SELECT version FROM finance_policy WHERE school_id=? AND academic_year_id=?),0)=? AND EXISTS(SELECT 1 FROM school_configuration WHERE school_id=? AND currency=?)`,[u.school_id,year.id,u.school_id,year.id,v.version,u.school_id,cfg.currency],g+'-policy'),db(c).prepare('INSERT INTO finance_policy(school_id,academic_year_id,currency,invoice_prefix,receipt_prefix,number_width,next_invoice_number,next_receipt_number,version) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(school_id,academic_year_id) DO UPDATE SET currency=excluded.currency,invoice_prefix=excluded.invoice_prefix,receipt_prefix=excluded.receipt_prefix,number_width=excluded.number_width,next_invoice_number=excluded.next_invoice_number,next_receipt_number=excluded.next_receipt_number,version=excluded.version').bind(u.school_id,year.id,cfg.currency,v.invoicePrefix,v.receiptPrefix,v.numberWidth,v.nextInvoiceNumber,v.nextReceiptNumber,v.version+1),audit(c,'configure','finance_policy',year.id),cleanupGuards(c,g),cleanupGuards(c,g+'-policy')],{message:'Actual numbering policy saved; locked after the first invoice.',data:{version:v.version+1}}));});
   app.get('/api/admin/fees/form-options',requireAuth,async c=>{const u=requireRole(c,'admin'),q='%'+directoryInput(c.req.query()).q+'%',r=await db(c).batch([db(c).prepare('SELECT id AS value,name AS label FROM fee_groups WHERE school_id=? AND archived_at IS NULL ORDER BY name LIMIT 500').bind(u.school_id),db(c).prepare(`SELECT s.id AS value,u.full_name||' ('||s.admission_no||')' AS label FROM students s JOIN users u ON u.id=s.user_id AND u.school_id=s.school_id AND u.status='active' JOIN academic_years y ON y.id=s.academic_year_id AND y.school_id=s.school_id AND y.is_current=1 WHERE s.school_id=? AND s.status='active' AND (u.full_name LIKE ? OR s.admission_no LIKE ?) ORDER BY u.full_name LIMIT 100`).bind(u.school_id,q,q),db(c).prepare('SELECT currency FROM school_configuration WHERE school_id=? AND configuration_verified_at IS NOT NULL').bind(u.school_id),db(c).prepare('SELECT id AS value,name AS label FROM classes WHERE school_id=? ORDER BY sort_order,name LIMIT 200').bind(u.school_id),db(c).prepare('SELECT id AS value,class_id AS classId,name AS label FROM sections WHERE school_id=? ORDER BY sort_order,name LIMIT 500').bind(u.school_id)]);if(r.some(v=>!v.success))fail(503,'FEES_READ_FAILED');return c.json({data:{groups:r[0].results,students:r[1].results,currency:(r[2].results[0] as {currency:string}|undefined)?.currency||null,classes:r[3]?.results||[],sections:r[4]?.results||[]}});});
   app.post('/api/admin/fees/groups',requireAuth,async c=>{const u=requireRole(c,'admin'),v=parse(feeGroupInput,await readBody(c)),year=await workflowYear(c),id=crypto.randomUUID(),g=crypto.randomUUID();return c.json(await command(c,'fee_group.create',v,()=>[workflowYearGuard(c,year.id,g),db(c).prepare('INSERT INTO fee_groups(id,school_id,name,description,created_at,updated_at) VALUES(?,?,?,?,unixepoch(),unixepoch())').bind(id,u.school_id,v.name,v.description||null),audit(c,'create','fee_group',id),cleanupGuards(c,g)],{message:'Actual fee group saved.',data:{id}}),201);});

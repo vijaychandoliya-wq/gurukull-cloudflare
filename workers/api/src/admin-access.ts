@@ -84,6 +84,7 @@ export function setupRequestAllowed(method:string,path:string) {
  if(method==='PUT'&&path==='/api/admin/profile')return true;
  if(method==='PUT'&&['/api/admin/locale-settings','/api/portal/locale-preference'].includes(path))return true;
  if(method==='PUT'&&path==='/api/admin/school/configuration')return true;
+ if(path==='/api/admin/school/logo')return ['GET','POST','PUT','DELETE'].includes(method);
  if(method==='GET'&&['/api/admin/academic-options','/api/admin/subjects','/api/admin/teacher-assignments','/api/admin/timetable/options','/api/admin/timetable/removed'].includes(path))return true;
  if(method==='PUT'&&path==='/api/admin/timetable/configuration')return true;
  if(/^\/api\/admin\/(subjects|teacher-assignments)(\/[A-Za-z0-9_-]+)?$/.test(path))return ['POST','PUT'].includes(method);

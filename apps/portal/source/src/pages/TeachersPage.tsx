@@ -14,7 +14,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation,useNavigate, useSearchParams } from 'react-router-dom';
 import {
   EditOutlined,
   EyeOutlined,
@@ -72,6 +72,7 @@ const statusColor: Record<string, string> = {
 
 export const TeachersPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [urlQuery,setUrlQuery]=useSearchParams();
   const [form] = Form.useForm<Filters>();
   const [teachers, setTeachers] = useState<TeacherRow[]>([]);
@@ -161,7 +162,7 @@ export const TeachersPage: React.FC = () => {
             <Button
               type="link"
               style={{ padding: 0, height: 'auto' }}
-              onClick={() => navigate(`/teachers/${record.id}`)}
+              onClick={() => navigate(`/teachers/${record.id}`,{state:{returnTo:location.pathname+location.search}})}
             >
               {record.fullName || record.name}
             </Button>
@@ -224,7 +225,7 @@ export const TeachersPage: React.FC = () => {
           <Button
             size="small"
             icon={<EyeOutlined />}
-            onClick={() => navigate(`/teachers/${record.id}`)}
+            onClick={() => navigate(`/teachers/${record.id}`,{state:{returnTo:location.pathname+location.search}})}
           >
             View
           </Button>
