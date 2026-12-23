@@ -350,7 +350,9 @@ describe('certificate layout drafts & PDF generation', () => {
 
     const dualTpl = getTemplateById('pdfme-certificate-black')!.template;
     const dualInputs = mapCertificateRecordToPdfmeInputs(record, dualTpl);
-    expect(dualInputs.schoolName).toBe('School Alpha\nAddress Line');
+    expect(dualInputs.schoolName).toBe('School Alpha  •  Address Line');
+    const interpolated = mapCertificateRecordToPdfmeInputs({ ...record, subheader: '{SCHOOL_NAME} • {ACADEMIC_YEAR}' }, dualTpl);
+    expect(interpolated.certificateTitle).toBe('BONAFIDE CERTIFICATE\nSchool Alpha • 2026-27');
     expect(dualInputs.certificateTitle).toBe('BONAFIDE CERTIFICATE\nOfficial Extract');
     expect(dualInputs.studentName).toBe('Recipient Name');
     expect(dualInputs.className).toBe('Grade 1  •  Roll 01  •  2026-27');

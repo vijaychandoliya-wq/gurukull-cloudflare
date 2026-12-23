@@ -391,21 +391,36 @@ export function mapCertificateRecordToPdfmeInputs(
 
   const schoolName = cleanText(record.schoolName);
   const schoolAddress = cleanText(record.schoolAddress);
-  const headerTitle = cleanText(record.headerTitle);
-  const subheader = cleanText(record.subheader);
   const studentName = cleanText(record.studentName);
   const className = cleanText(record.className);
   const rollNumber = cleanText(record.rollNumber);
   const academicYear = cleanText(record.academicYear);
   const admissionNo = cleanText(record.admissionNo);
   const issueDate = cleanText(record.issueDate);
-  const bodyContent = cleanText(record.bodyContent);
   const certificateNo = cleanText(record.certificateNo);
-  const footerLeft = cleanText(record.footerLeft);
-  const footerRight = cleanText(record.footerRight);
+
+  const tokens: Record<string, string> = {
+    SCHOOL_NAME: schoolName,
+    SCHOOL_ADDRESS: schoolAddress,
+    ACADEMIC_YEAR: academicYear,
+    STUDENT_NAME: studentName,
+    ADMISSION_NO: admissionNo,
+    CLASS: className,
+    ROLL_NUMBER: rollNumber,
+    ISSUE_DATE: issueDate,
+    CERTIFICATE_NO: certificateNo,
+  };
+  const interpolate = (text: string) =>
+    text.replace(/\{([A-Z_]+)\}/g, (match, key) => (Object.prototype.hasOwnProperty.call(tokens, key) ? tokens[key] : match));
+
+  const headerTitle = interpolate(cleanText(record.headerTitle));
+  const subheader = interpolate(cleanText(record.subheader));
+  const bodyContent = interpolate(cleanText(record.bodyContent));
+  const footerLeft = interpolate(cleanText(record.footerLeft));
+  const footerRight = interpolate(cleanText(record.footerRight));
 
   const semanticValues: Record<string, string> = {
-    schoolName: [schoolName, schoolAddress].filter(Boolean).join('\n'),
+    schoolName: [schoolName, schoolAddress].filter(Boolean).join('  •  '),
     certificateTitle: [headerTitle, subheader].filter(Boolean).join('\n'),
     studentName,
     className: [className, rollNumber ? `Roll ${rollNumber}` : '', academicYear].filter(Boolean).join('  •  '),
