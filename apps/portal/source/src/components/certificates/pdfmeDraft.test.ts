@@ -20,7 +20,12 @@ import {
   resolveTemplateId,
   stripInjectedSchoolLogo,
 } from './pdfmeDraft';
-import { CERTIFICATE_TEMPLATES, getTemplateById } from './pdfmeTemplates';
+import {
+  CERTIFICATE_TEMPLATES,
+  buildBlankStarterTemplate,
+  getTemplateById,
+  mergeCertificateTemplates,
+} from './pdfmeTemplates';
 
 const TINY_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -91,6 +96,95 @@ describe('certificate template gallery', () => {
       expect(logoField!.position.x + logoField!.width, `${entry.id} schoolLogo right bounds`).toBeLessThanOrEqual(base.width);
       expect(logoField!.position.y + logoField!.height, `${entry.id} schoolLogo bottom bounds`).toBeLessThanOrEqual(base.height);
     }
+  });
+
+  it('has no star/crest/ribbon/medallion/seal/emblem SVGs or seal rings and places Certificate Blue schoolLogo top-right', () => {
+    const bannedFieldNames = new Set([
+      'emblem',
+      'goldRibbon',
+      'sealRing',
+      'sealStar',
+      'crest',
+      'ribbonBadge',
+      'badge',
+      'sealCircle',
+      'sealInner',
+    ]);
+    for (const entry of CERTIFICATE_TEMPLATES) {
+      for (const field of entry.template.schemas[0]) {
+        expect(bannedFieldNames.has(field.name), `${entry.id} still has ${field.name}`).toBe(false);
+        expect(field.type, `${entry.id} still has ellipse ${field.name}`).not.toBe('ellipse');
+        if (field.type === 'svg' && typeof (field as { content?: unknown }).content === 'string') {
+          expect((field as { content: string }).content, `${entry.id} svg ${field.name}`).not.toMatch(/<polygon\b/i);
+        }
+      }
+    }
+
+    const blue = getTemplateById('pdfme-certificate-blue')!;
+    const blueFields = blue.template.schemas[0];
+    const logo = blueFields.find((f) => f.name === 'schoolLogo')!;
+    const schoolName = blueFields.find((f) => f.name === 'schoolName')!;
+    const signatory = blueFields.find((f) => f.name === 'signatoryName')!;
+    expect(logo.position).toEqual({ x: 218, y: 24 });
+    expect(logo.width).toBe(46);
+    expect(logo.height).toBe(46);
+    expect(logo.position.y + logo.height).toBeLessThan(signatory.position.y);
+    expect(schoolName.position.x).toBe(24);
+    expect(schoolName.position.x + schoolName.width).toBeLessThan(logo.position.x);
+  });
+
+  it('builds clean blank A4 starter templates and merges saved D1 overrides/custom designs', () => {
+    const landscape = buildBlankStarterTemplate({ orientation: 'landscape', includeLogo: true });
+    expect(() => checkTemplate(landscape)).not.toThrow();
+    expect((landscape.basePdf as { width: number; height: number }).width).toBe(297);
+    expect(landscape.schemas[0].some((f) => f.name === 'schoolLogo')).toBe(true);
+    expect(landscape.schemas[0].some((f) => f.name === 'schoolName')).toBe(true);
+    expect(landscape.schemas[0].some((f) => f.name === 'studentName')).toBe(true);
+    expect(landscape.schemas[0].some((f) => f.name === 'bodyText')).toBe(true);
+
+    const portraitNoLogo = buildBlankStarterTemplate({ orientation: 'portrait', includeLogo: false });
+    expect(() => checkTemplate(portraitNoLogo)).not.toThrow();
+    expect((portraitNoLogo.basePdf as { width: number; height: number }).height).toBe(297);
+    expect(portraitNoLogo.schemas[0].some((f) => f.name === 'schoolLogo')).toBe(false);
+
+    const merged = mergeCertificateTemplates(CERTIFICATE_TEMPLATES, [
+      {
+        id: 'row-override',
+        key: 'pdfme-certificate-blue',
+        name: 'Certificate Blue (School)',
+        category: 'Official pdfme',
+        orientation: 'landscape',
+        accentColor: '#004aad',
+        backgroundColor: '#ffffff',
+        template: landscape,
+        isOverride: true,
+        updatedAt: 1700000000,
+      },
+      {
+        id: 'row-custom',
+        key: 'custom-annual-merit',
+        name: 'Annual Merit Custom',
+        category: 'Custom',
+        orientation: 'portrait',
+        accentColor: '#1e3a8a',
+        backgroundColor: '#ffffff',
+        template: portraitNoLogo,
+        isOverride: false,
+        updatedAt: 1700000100,
+      },
+    ]);
+
+    expect(merged).toHaveLength(CERTIFICATE_TEMPLATES.length + 1);
+    const blue = merged.find((t) => t.id === 'pdfme-certificate-blue')!;
+    expect(blue.isOverride).toBe(true);
+    expect(blue.savedDesignId).toBe('row-override');
+    expect(blue.name).toBe('Certificate Blue (School)');
+    expect(blue.template).toBe(landscape);
+
+    const custom = merged.find((t) => t.id === 'custom-annual-merit')!;
+    expect(custom.isCustom).toBe(true);
+    expect(custom.category).toBe('Custom');
+    expect(custom.savedDesignId).toBe('row-custom');
   });
 
   it('has zero foreground bounding-box overlaps and no thick malformed lines across all 10 templates', () => {

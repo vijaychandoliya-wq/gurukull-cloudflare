@@ -15,6 +15,7 @@ import {registerQuizManagement} from './quiz-management.js';
 import {registerTransportManagement} from './transport-management.js';
 import {registerStudentLifecycle} from './student-lifecycle.js';
 import {registerCertificateManagement} from './certificate-management.js';
+import {registerCertificateDesigns} from './certificate-designs.js';
 import {registerLibraryManagement} from './library-management.js';
 import {registerDisciplineManagement} from './discipline-management.js';
 import {registerExamManagement} from './exam-management.js';
@@ -152,7 +153,7 @@ const fees=async(c:ApiContext)=>{
 };
 app.on('GET',['/api/v2/fees/:studentId','/api/v2/fees/paid/:studentId','/api/v2/fees/unpaid/:studentId','/v2/fees/paid/:studentId','/v2/fees/unpaid/:studentId'],requireAuth,fees);
 app.on('GET',['/api/v2/notices','/api/v2/my-school/notices','/v2/my-school/notices','/api/teacher/my-school/notices','/api/portal/notices'],requireAuth,c=>{if(c.req.path.includes('/teacher/'))requireRole(c,'teacher','admin');return memberNotices(c);});
-registerPayrollManagement(app);registerLiveClassManagement(app);registerQuizManagement(app);registerTransportManagement(app);registerStudentLifecycle(app);registerCertificateManagement(app);registerLibraryManagement(app);registerDisciplineManagement(app);registerExamManagement(app);registerInventoryManagement(app);registerReceptionManagement(app);registerLeaveManagement(app);registerStudentWorkspace(app);registerPortalAttendance(app);registerParentManagement(app);registerNoticeManagement(app);registerAcademicWork(app);
+registerPayrollManagement(app);registerLiveClassManagement(app);registerQuizManagement(app);registerTransportManagement(app);registerStudentLifecycle(app);registerCertificateManagement(app);registerCertificateDesigns(app);registerLibraryManagement(app);registerDisciplineManagement(app);registerExamManagement(app);registerInventoryManagement(app);registerReceptionManagement(app);registerLeaveManagement(app);registerStudentWorkspace(app);registerPortalAttendance(app);registerParentManagement(app);registerNoticeManagement(app);registerAcademicWork(app);
 registerAcademicManagement(app);registerProfileManagement(app);registerLocalePreferences(app);registerMemberWorkspace(app);registerMemberAccess(app);registerPeopleManagement(app);registerAvatarManagement(app);registerSchoolManagement(app);registerSchoolLogoManagement(app);registerAdmin(app);registerEnrollment(app);registerAttendance(app);registerSync(app);registerStorage(app);registerFeeManagement(app);registerFeePlanManagement(app);
 registerFeeParityManagement(app);registerFeeReminders(app);registerFeePayments(app);registerFeeDemand(app);registerFeeReadiness(app);registerIdCardManagement(app);registerExportManagement(app);
 registerEmailDeliveryStatus(app);

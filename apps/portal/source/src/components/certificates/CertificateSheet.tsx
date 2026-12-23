@@ -4,10 +4,10 @@ import { DownloadOutlined, PrinterOutlined } from '@ant-design/icons';
 import { cloneDeep, type Schema, type Template } from '@pdfme/common';
 import { Form as PdfmeForm } from '@pdfme/ui';
 import { useAuth } from '../../context/AuthContext';
+import { apiClient } from '../../services/api';
 import { fetchLogoDataUrl } from '../../utils/schoolLogo';
 import {
   CERTIFICATE_PLUGINS,
-  DEFAULT_TEMPLATE_ID,
   mapCertificateRecordToPdfmeInputs,
   resolveTemplateId,
   type CertificateRecordLike,
@@ -15,15 +15,17 @@ import {
 import {
   CERTIFICATE_TEMPLATES,
   getTemplateById,
+  mergeCertificateTemplates,
   type CertificateTemplateCategory,
   type CertificateTemplateEntry,
+  type SavedCertificateDesignDto,
 } from './pdfmeTemplates';
 
 export type CertificateRecord = CertificateRecordLike;
 
 type CategoryFilter = 'All' | CertificateTemplateCategory;
 
-const CATEGORY_FILTERS: readonly CategoryFilter[] = ['All', 'Official pdfme', 'Academic', 'Award', 'Formal'];
+const CATEGORY_FILTERS: readonly CategoryFilter[] = ['All', 'Official pdfme', 'Academic', 'Award', 'Formal', 'Custom'];
 const SHAPE_SCHEMA_TYPES = new Set<string>(['rectangle', 'line', 'ellipse']);
 
 export function isVoidCertificate(record: CertificateRecord | null | undefined): boolean {
@@ -195,9 +197,11 @@ function CertificateTemplateMiniPreview({ entry }: { entry: CertificateTemplateE
 export function CertificateTemplateGallery({
   selectedId,
   onSelect,
+  templates = CERTIFICATE_TEMPLATES,
 }: {
   selectedId: string;
   onSelect: (templateId: string) => void;
+  templates?: readonly CertificateTemplateEntry[];
 }) {
   const { token } = antdTheme.useToken();
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
@@ -205,15 +209,15 @@ export function CertificateTemplateGallery({
   const visibleTemplates = useMemo(
     () =>
       categoryFilter === 'All'
-        ? CERTIFICATE_TEMPLATES
-        : CERTIFICATE_TEMPLATES.filter((entry) => entry.category === categoryFilter),
-    [categoryFilter],
+        ? templates
+        : templates.filter((entry) => entry.category === categoryFilter),
+    [categoryFilter, templates],
   );
 
   return (
     <Card
       size="small"
-      title={`Choose a pdfme design (${visibleTemplates.length} of ${CERTIFICATE_TEMPLATES.length})`}
+      title={`Choose a pdfme design (${visibleTemplates.length} of ${templates.length})`}
       extra={
         <Segmented
           size="small"
@@ -269,6 +273,9 @@ export function CertificateTemplateGallery({
                   {entry.orientation === 'landscape' ? 'Landscape' : 'Portrait'}
                 </Tag>
                 <Tag style={{ marginInlineEnd: 0, fontSize: 11 }}>{entry.category}</Tag>
+                {entry.isOverride && (
+                  <Tag color="gold" style={{ marginInlineEnd: 0, fontSize: 11 }}>Customized</Tag>
+                )}
               </Space>
             </button>
           );
@@ -446,8 +453,26 @@ export function CertificatePrintWorkspace({
   const { message } = App.useApp();
   const { schoolLogo } = useAuth();
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
+  const [savedDesigns, setSavedDesigns] = useState<SavedCertificateDesignDto[]>([]);
   const [busyAction, setBusyAction] = useState<'download' | 'print' | null>(null);
   const disposeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiClient
+      .get('/api/admin/certificate-designs')
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res?.data?.data) ? (res.data.data as SavedCertificateDesignDto[]) : [];
+        setSavedDesigns(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setSavedDesigns([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -473,9 +498,20 @@ export function CertificatePrintWorkspace({
     disposeRef.current?.();
   }, []);
 
-  const resolvedDesignId = resolveTemplateId(designParam);
+  const allTemplates = useMemo(
+    () => mergeCertificateTemplates(CERTIFICATE_TEMPLATES, savedDesigns),
+    [savedDesigns],
+  );
+
+  const trimmedParam = typeof designParam === 'string' ? designParam.trim() : '';
+  const directMatch = trimmedParam ? allTemplates.find((t) => t.id === trimmedParam) : undefined;
+  const resolvedDesignId = directMatch ? directMatch.id : resolveTemplateId(designParam);
   const templateEntry =
-    getTemplateById(resolvedDesignId) ?? getTemplateById(DEFAULT_TEMPLATE_ID) ?? CERTIFICATE_TEMPLATES[0];
+    directMatch ??
+    allTemplates.find((t) => t.id === resolvedDesignId) ??
+    getTemplateById(resolvedDesignId) ??
+    allTemplates[0] ??
+    CERTIFICATE_TEMPLATES[0];
   const canExport = Boolean(record?.bodyContent?.trim());
 
   const handleDownload = async () => {
@@ -514,7 +550,11 @@ export function CertificatePrintWorkspace({
 
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <CertificateTemplateGallery selectedId={templateEntry.id} onSelect={onSelectDesign} />
+      <CertificateTemplateGallery
+        selectedId={templateEntry.id}
+        onSelect={onSelectDesign}
+        templates={allTemplates}
+      />
 
       {!canExport && record && (
         <Alert

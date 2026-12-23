@@ -22,9 +22,20 @@ import {
 
 const mockUseAuth = vi.fn(() => ({ schoolLogo: null as string | null }));
 const mockFetchLogoDataUrl = vi.fn(async (_url?: string | null) => null as string | null);
+const mockApiGet = vi.fn(async (_url: string) => ({ data: { data: [] as unknown[] } }));
 
 vi.mock('../../context/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
+}));
+
+vi.mock('../../services/api', () => ({
+  API_BASE_URL: '',
+  apiClient: {
+    get: (url: string) => mockApiGet(url),
+    post: vi.fn(),
+    put: vi.fn(),
+    delete: vi.fn(),
+  },
 }));
 
 vi.mock('../../utils/schoolLogo', () => ({
@@ -253,6 +264,84 @@ describe('pdfme-backed CertificateSheet', () => {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
       disposeCertificatePrint();
+    }
+  });
+
+  it('loads school overrides and custom designs from /api/admin/certificate-designs in CertificatePrintWorkspace', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const baseBlue = getTemplateById('pdfme-certificate-blue')!;
+    mockApiGet.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            id: 'override-1',
+            key: 'pdfme-certificate-blue',
+            name: 'Blue School Override',
+            category: 'Official pdfme',
+            orientation: 'landscape',
+            accentColor: '#004aad',
+            backgroundColor: '#ffffff',
+            template: baseBlue.template,
+            isOverride: true,
+            updatedAt: 1700000000,
+          },
+          {
+            id: 'custom-1',
+            key: 'custom-merit-print',
+            name: 'Custom Merit Print',
+            category: 'Custom',
+            orientation: 'landscape',
+            accentColor: '#1e3a8a',
+            backgroundColor: '#ffffff',
+            template: baseBlue.template,
+            isOverride: false,
+            updatedAt: 1700000100,
+          },
+        ],
+      },
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          <CertificatePrintWorkspace
+            record={{ ...sampleSnapshot, status: 'issued', voidReason: null }}
+            designParam="custom-merit-print"
+            onSelectDesign={vi.fn()}
+            onError={vi.fn()}
+          />,
+        );
+      });
+
+      expect(mockApiGet).toHaveBeenCalledWith('/api/admin/certificate-designs');
+      expect(host.textContent).toContain('Blue School Override');
+      expect(host.textContent).toContain('Custom Merit Print');
+      expect(host.querySelector('article')?.dataset.templateId).toBe('custom-merit-print');
+      expect(host.textContent).toContain('Customized');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      mockApiGet.mockReset();
+      mockApiGet.mockResolvedValue({ data: { data: [] } });
+      window.matchMedia = origMatchMedia;
     }
   });
 

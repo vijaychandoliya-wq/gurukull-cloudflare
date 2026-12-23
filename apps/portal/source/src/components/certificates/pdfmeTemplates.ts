@@ -1,6 +1,6 @@
 import type { Schema, Template } from '@pdfme/common';
 
-export type CertificateTemplateCategory = 'Official pdfme' | 'Academic' | 'Award' | 'Formal';
+export type CertificateTemplateCategory = 'Official pdfme' | 'Academic' | 'Award' | 'Formal' | 'Custom';
 
 export interface CertificateTemplateEntry {
   id: string;
@@ -14,6 +14,24 @@ export interface CertificateTemplateEntry {
   source: string;
   tags: readonly string[];
   template: Template;
+  savedDesignId?: string;
+  isOverride?: boolean;
+  isCustom?: boolean;
+  updatedAt?: number;
+}
+
+export interface SavedCertificateDesignDto {
+  id: string;
+  key: string;
+  name: string;
+  description?: string | null;
+  category: CertificateTemplateCategory;
+  orientation: 'landscape' | 'portrait';
+  accentColor?: string;
+  backgroundColor?: string;
+  template: Template;
+  isOverride: boolean;
+  updatedAt: number;
 }
 
 const zeroBox = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -66,30 +84,6 @@ function hLine(
     rotate: 0,
     opacity,
     color,
-    readOnly: true,
-  } as Schema;
-}
-
-function ellipse(
-  name: string,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  opts: { color?: string; borderColor?: string; borderWidth?: number; opacity?: number } = {},
-): Schema {
-  return {
-    name,
-    type: 'ellipse',
-    position: { x, y },
-    width,
-    height,
-    rotate: 0,
-    opacity: opts.opacity ?? 1,
-    borderWidth: opts.borderWidth ?? 1,
-    borderColor: opts.borderColor ?? '#000000',
-    color: opts.color ?? '',
-    radius: 0,
     readOnly: true,
   } as Schema;
 }
@@ -202,18 +196,6 @@ function logoImg(
   } as Schema;
 }
 
-function medallionSvg(primary: string, accent: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><circle cx="60" cy="60" r="54" fill="none" stroke="${primary}" stroke-width="4"/><circle cx="60" cy="60" r="45" fill="${accent}" fill-opacity="0.16" stroke="${accent}" stroke-width="2" stroke-dasharray="4 3"/><polygon points="60,24 68,46 92,46 72,60 80,82 60,68 40,82 48,60 28,46 52,46" fill="${primary}"/></svg>`;
-}
-
-function ribbonStarSvg(primary: string, accent: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 140"><path d="M40 78 L26 132 L50 118 L60 132 L60 82 Z" fill="${primary}"/><path d="M80 78 L94 132 L70 118 L60 132 L60 82 Z" fill="${primary}" opacity="0.85"/><circle cx="60" cy="52" r="38" fill="${accent}" stroke="${primary}" stroke-width="4"/><circle cx="60" cy="52" r="29" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="3 3"/><polygon points="60,28 66,44 83,44 69,55 75,71 60,61 45,71 51,55 37,44 54,44" fill="#ffffff"/></svg>`;
-}
-
-function crestSvg(primary: string, accent: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 116"><path d="M50 6 L90 22 L90 58 C90 84 72 100 50 110 C28 100 10 84 10 58 L10 22 Z" fill="${primary}" fill-opacity="0.12" stroke="${primary}" stroke-width="4"/><path d="M50 18 L78 30 L78 56 C78 76 65 89 50 97 C35 89 22 76 22 56 L22 30 Z" fill="none" stroke="${accent}" stroke-width="2.5"/><polygon points="50,34 55,48 70,48 58,57 62,72 50,63 38,72 42,57 30,48 45,48" fill="${primary}"/></svg>`;
-}
-
 function cornerOrnamentSvg(color: string, flipX = false, flipY = false): string {
   const sx = flipX ? -1 : 1;
   const sy = flipY ? -1 : 1;
@@ -298,9 +280,8 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           rect('accentStripe', 10, 0, 2.5, 210, { color: '#93c5fd' }),
           rect('outerBorder', 18, 12, 267, 186, { borderColor: '#cbd5e1', borderWidth: 0.6 }),
           rect('topCornerBand', 215, 0, 82, 10, { color: '#1b4a9b' }),
-          svgEmblem('emblem', 228, 28, 28, 28, medallionSvg('#004aad', '#60a5fa')),
-          logoImg('schoolLogo', 24, 18, 18, 18),
-          txt('schoolName', 46, 22, 156, 10, 'SCHOOL NAME', { fontSize: 13, fontColor: '#1e3a8a', alignment: 'left', characterSpacing: 1.8 }),
+          logoImg('schoolLogo', 218, 24, 46, 46),
+          txt('schoolName', 24, 24, 175, 10, 'SCHOOL NAME', { fontSize: 13, fontColor: '#1e3a8a', alignment: 'left', characterSpacing: 1.8 }),
           txt('certificateTitle', 24, 42, 175, 16, 'CERTIFICATE OF COMPLETION', { fontSize: 23, fontColor: '#004aad', alignment: 'left', characterSpacing: 2.2 }),
           hLine('titleDivider', 24, 62, 120, '#004aad', 0.9),
           txt('studentName', 24, 78, 176, 24, 'Student Name', { fontSize: 38, fontColor: '#1b4a9b', alignment: 'left' }),
@@ -309,7 +290,7 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           txt('admissionNo', 24, 164, 80, 7, 'Admission No', { fontSize: 9.5, fontColor: '#475569', alignment: 'left' }),
           txt('serialNo', 24, 173, 85, 7, 'Serial No', { fontSize: 9.5, fontColor: '#475569', alignment: 'left' }),
           txt('issueDate', 24, 182, 85, 7, 'Issue Date', { fontSize: 9.5, fontColor: '#475569', alignment: 'left' }),
-          rect('colDivider', 206, 68, 0.5, 112, { color: '#cbd5e1' }),
+          rect('colDivider', 206, 78, 0.5, 102, { color: '#cbd5e1' }),
           txt('signatoryName', 212, 92, 66, 9, 'Signatory Name', { fontSize: 13, fontColor: '#474b4e' }),
           hLine('sigLine1', 216, 103, 58, '#004aad', 0.5),
           txt('signatoryTitle', 212, 105, 66, 8, 'Signatory Title', { fontSize: 9.5, fontColor: '#212121' }),
@@ -342,8 +323,7 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           rect('leftGoldPanel', 0, 0, 88, 210, { color: '#1f2937' }),
           rect('goldBand', 88, 0, 5, 210, { color: '#af8c4d' }),
           rect('goldThinLine', 96, 12, 189, 186, { borderColor: '#af8c4d', borderWidth: 0.7 }),
-          svgEmblem('goldRibbon', 22, 42, 44, 52, ribbonStarSvg('#af8c4d', '#7c5f2c')),
-          txt('leftBrandLabel', 10, 108, 68, 18, 'OFFICIAL\nCERTIFICATE', { fontSize: 13, fontColor: '#e7d4a5', characterSpacing: 2, lineHeight: 1.4 }),
+          txt('leftBrandLabel', 10, 96, 68, 18, 'OFFICIAL\nCERTIFICATE', { fontSize: 13, fontColor: '#e7d4a5', characterSpacing: 2, lineHeight: 1.4 }),
           qr('qrCode', 31, 146, 26, '#1f2937', '#fffdf7'),
           txt('serialNo', 10, 178, 68, 8, 'Serial No', { fontSize: 8.5, fontColor: '#d1d5db' }),
           logoImg('schoolLogo', 110, 20, 18, 18),
@@ -427,8 +407,6 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           svgEmblem('cornerTR', 265, 16, 16, 16, cornerOrnamentSvg('#b08d3c', true, false)),
           svgEmblem('cornerBL', 16, 178, 16, 16, cornerOrnamentSvg('#b08d3c', false, true)),
           svgEmblem('cornerBR', 265, 178, 16, 16, cornerOrnamentSvg('#b08d3c', true, true)),
-          ellipse('sealRing', 135.5, 142, 26, 26, { borderColor: '#b08d3c', borderWidth: 1.2, color: '#fef9e7' }),
-          svgEmblem('sealStar', 140.5, 147, 16, 16, medallionSvg('#18345c', '#b08d3c')),
           logoImg('schoolLogo', 140.5, 16, 16, 16),
           txt('serialNo', 36, 18, 68, 6, 'Serial No', { fontSize: 8.5, fontColor: '#4b5563', alignment: 'left' }),
           txt('admissionNo', 193, 18, 68, 6, 'Admission No', { fontSize: 8.5, fontColor: '#4b5563', alignment: 'right' }),
@@ -469,8 +447,7 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           rect('topBand', 0, 0, 297, 14, { color: '#21583f' }),
           rect('bottomBand', 0, 196, 297, 14, { color: '#21583f' }),
           rect('outerBorder', 12, 20, 273, 170, { borderColor: '#21583f', borderWidth: 0.9 }),
-          logoImg('schoolLogo', 24, 25, 22, 22),
-          svgEmblem('crest', 136.5, 24, 24, 28, crestSvg('#21583f', '#a3b18a')),
+          logoImg('schoolLogo', 137.5, 25, 22, 22),
           txt('schoolName', 36, 54, 225, 10, 'SCHOOL NAME', { fontSize: 14, fontColor: '#21583f', characterSpacing: 2 }),
           txt('certificateTitle', 36, 66, 225, 14, 'CERTIFICATE OF COMPLETION', { fontSize: 22, fontColor: '#14532d', characterSpacing: 2 }),
           txt('studentName', 36, 88, 225, 18, 'Student Name', { fontSize: 30, fontColor: '#111827' }),
@@ -508,7 +485,6 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           rect('outerBorder', 10, 10, 277, 190, { borderColor: '#8b2435', borderWidth: 1.8 }),
           rect('innerBorder', 14, 14, 269, 182, { borderColor: '#c59b27', borderWidth: 0.7 }),
           rect('headerAccent', 14, 14, 269, 6, { color: '#8b2435' }),
-          svgEmblem('ribbonBadge', 132.5, 134, 32, 38, ribbonStarSvg('#8b2435', '#c59b27')),
           logoImg('schoolLogo', 140.5, 22, 16, 16),
           txt('serialNo', 24, 22, 68, 6, 'Serial No', { fontSize: 8.5, fontColor: '#6b7280', alignment: 'left' }),
           txt('admissionNo', 205, 22, 68, 6, 'Admission No', { fontSize: 8.5, fontColor: '#6b7280', alignment: 'right' }),
@@ -549,7 +525,6 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           rect('sideStripe', 0, 0, 18, 210, { color: '#17686b' }),
           rect('sideAccent', 18, 0, 3, 210, { color: '#5eead4' }),
           rect('softPanel', 28, 16, 255, 178, { color: '#f8fafc', borderColor: '#cbd5e1', borderWidth: 0.6, radius: 3 }),
-          svgEmblem('badge', 242, 26, 28, 28, medallionSvg('#17686b', '#5eead4')),
           logoImg('schoolLogo', 40, 23, 17, 17),
           txt('schoolName', 61, 26.5, 167, 10, 'SCHOOL NAME', { fontSize: 13.5, fontColor: '#17686b', alignment: 'left', characterSpacing: 1.5 }),
           txt('certificateTitle', 40, 44, 194, 16, 'CERTIFICATE OF PARTICIPATION', { fontSize: 22, fontColor: '#0f172a', alignment: 'left', characterSpacing: 1.2 }),
@@ -588,8 +563,7 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           rect('bgCanvas', 0, 0, 210, 297, { color: '#ffffff' }),
           rect('outerBorder', 10, 10, 190, 277, { borderColor: '#18345c', borderWidth: 1.4 }),
           rect('headerBand', 10, 10, 190, 8, { color: '#18345c' }),
-          logoImg('schoolLogo', 22, 26, 22, 22),
-          svgEmblem('crest', 93, 24, 24, 28, crestSvg('#18345c', '#94a3b8')),
+          logoImg('schoolLogo', 94, 24, 22, 22),
           txt('schoolName', 22, 56, 166, 12, 'SCHOOL NAME', { fontSize: 18, fontColor: '#18345c', characterSpacing: 1.2 }),
           hLine('headerRule', 22, 71, 166, '#18345c', 0.7),
           txt('certificateTitle', 22, 78, 166, 14, 'BONAFIDE / TRANSFER CERTIFICATE', { fontSize: 17, fontColor: '#18345c', characterSpacing: 1.5 }),
@@ -633,16 +607,13 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
           svgEmblem('cornerTR', 178, 16, 16, 16, cornerOrnamentSvg('#56367d', true, false)),
           svgEmblem('cornerBL', 16, 265, 16, 16, cornerOrnamentSvg('#56367d', false, true)),
           svgEmblem('cornerBR', 178, 265, 16, 16, cornerOrnamentSvg('#56367d', true, true)),
-          logoImg('schoolLogo', 24, 35, 22, 22),
-          svgEmblem('crest', 91, 30, 28, 32, crestSvg('#56367d', '#c4a44a')),
+          logoImg('schoolLogo', 92, 32, 26, 26),
           txt('schoolName', 26, 68, 158, 12, 'SCHOOL NAME', { fontSize: 17, fontColor: '#56367d', characterSpacing: 2 }),
           txt('certificateTitle', 24, 88, 162, 16, 'CERTIFICATE OF HONORS', { fontSize: 21, fontColor: '#56367d', characterSpacing: 2.2 }),
           hLine('ruleTop', 62, 108, 86, '#c4a44a', 0.8),
           txt('studentName', 26, 124, 158, 18, 'Student Name', { fontSize: 30, fontColor: '#1f2937' }),
           txt('className', 36, 146, 138, 8, 'Class / Section', { fontSize: 10.5, fontColor: '#4b5563' }),
           txt('bodyText', 28, 160, 154, 42, 'Recognized by the school with approved certificate wording and official records.', { fontSize: 12.5, fontColor: '#1f2937', lineHeight: 1.6 }),
-          ellipse('sealCircle', 92, 210, 26, 26, { borderColor: '#c4a44a', borderWidth: 1.2, color: '#f5f0ff' }),
-          svgEmblem('sealInner', 97, 215, 16, 16, medallionSvg('#56367d', '#c4a44a')),
           hLine('sigLine', 30, 244, 62, '#56367d', 0.6),
           txt('signatoryName', 28, 246, 66, 8, 'Signatory Name', { fontSize: 11, fontColor: '#56367d' }),
           txt('signatoryTitle', 28, 255, 66, 7, 'Signatory Title', { fontSize: 9, fontColor: '#4b5563' }),
@@ -658,4 +629,138 @@ export const CERTIFICATE_TEMPLATES: readonly CertificateTemplateEntry[] = [
 
 export function getTemplateById(id: string): CertificateTemplateEntry | undefined {
   return CERTIFICATE_TEMPLATES.find((entry) => entry.id === id);
+}
+
+/**
+ * Builds a clean, uncluttered blank A4 starter template for "+ New Design".
+ */
+export function buildBlankStarterTemplate(options: {
+  orientation: 'landscape' | 'portrait';
+  includeLogo?: boolean;
+  accentColor?: string;
+}): Template {
+  const isLandscape = options.orientation === 'landscape';
+  const basePdf = isLandscape ? A4_LANDSCAPE : A4_PORTRAIT;
+  const accent = options.accentColor ?? '#1e3a8a';
+  const centerW = basePdf.width - 48;
+  const logoSize = 24;
+  const logoX = (basePdf.width - logoSize) / 2;
+  const logoY = isLandscape ? 20 : 28;
+  const schoolNameY = options.includeLogo !== false ? logoY + logoSize + 6 : isLandscape ? 26 : 36;
+  const studentNameY = isLandscape ? 82 : 112;
+  const bodyY = isLandscape ? 112 : 148;
+  const bodyH = isLandscape ? 32 : 48;
+
+  const fields: Schema[] = [
+    rect('bgCanvas', 0, 0, basePdf.width, basePdf.height, { color: '#ffffff' }),
+    rect('outerBorder', 12, 12, basePdf.width - 24, basePdf.height - 24, {
+      borderColor: accent,
+      borderWidth: 1,
+    }),
+  ];
+
+  if (options.includeLogo !== false) {
+    fields.push(logoImg('schoolLogo', logoX, logoY, logoSize, logoSize));
+  }
+
+  fields.push(
+    txt('schoolName', 24, schoolNameY, centerW, 11, 'SCHOOL NAME', {
+      fontSize: 15,
+      fontColor: accent,
+      characterSpacing: 1.8,
+    }),
+    txt('certificateTitle', 24, schoolNameY + 18, centerW, 14, 'CERTIFICATE', {
+      fontSize: 22,
+      fontColor: '#0f172a',
+      characterSpacing: 2,
+    }),
+    txt('studentName', 24, studentNameY, centerW, 20, 'Student Name', {
+      fontSize: 32,
+      fontColor: accent,
+    }),
+    txt('bodyText', 28, bodyY, basePdf.width - 56, bodyH, 'Approved school wording goes here.', {
+      fontSize: 13,
+      fontColor: '#1f2937',
+      lineHeight: 1.5,
+    }),
+    txt('serialNo', 24, basePdf.height - 34, 70, 7, 'Serial No', {
+      fontSize: 9,
+      fontColor: '#475569',
+      alignment: 'left',
+    }),
+    txt('issueDate', basePdf.width - 94, basePdf.height - 34, 70, 7, 'Issue Date', {
+      fontSize: 9,
+      fontColor: '#475569',
+      alignment: 'right',
+    }),
+  );
+
+  return {
+    basePdf,
+    schemas: [fields],
+  };
+}
+
+/**
+ * Merges D1-persisted school certificate designs with the built-in catalog.
+ * - School overrides replace the matching built-in template in-place.
+ * - New custom designs are appended with `isCustom: true`.
+ */
+export function mergeCertificateTemplates(
+  builtIns: readonly CertificateTemplateEntry[],
+  savedDesigns: readonly SavedCertificateDesignDto[],
+): CertificateTemplateEntry[] {
+  const byKey = new Map<string, SavedCertificateDesignDto>();
+  for (const saved of savedDesigns) {
+    if (saved && typeof saved.key === 'string' && saved.template) {
+      byKey.set(saved.key, saved);
+    }
+  }
+
+  const seenKeys = new Set<string>();
+  const merged: CertificateTemplateEntry[] = builtIns.map((builtIn) => {
+    const override = byKey.get(builtIn.id);
+    if (!override) return builtIn;
+    seenKeys.add(builtIn.id);
+    return {
+      ...builtIn,
+      name: override.name || builtIn.name,
+      description: override.description ?? builtIn.description,
+      category: override.category || builtIn.category,
+      orientation: override.orientation || builtIn.orientation,
+      accentColor: override.accentColor || builtIn.accentColor,
+      backgroundColor: override.backgroundColor || builtIn.backgroundColor,
+      source: 'School customized',
+      template: override.template,
+      savedDesignId: override.id,
+      isOverride: true,
+      isCustom: false,
+      updatedAt: override.updatedAt,
+    };
+  });
+
+  for (const saved of savedDesigns) {
+    if (!saved || typeof saved.key !== 'string' || !saved.template || seenKeys.has(saved.key)) {
+      continue;
+    }
+    merged.push({
+      id: saved.key,
+      name: saved.name || 'Custom Design',
+      description: saved.description || 'Custom school certificate design.',
+      category: saved.category || 'Custom',
+      orientation: saved.orientation || 'landscape',
+      accentColor: saved.accentColor || '#1e3a8a',
+      secondaryColor: '#64748b',
+      backgroundColor: saved.backgroundColor || '#ffffff',
+      source: 'Custom school design',
+      tags: ['Custom', saved.orientation === 'portrait' ? 'Portrait' : 'Landscape'],
+      template: saved.template,
+      savedDesignId: saved.id,
+      isOverride: false,
+      isCustom: true,
+      updatedAt: saved.updatedAt,
+    });
+  }
+
+  return merged;
 }

@@ -5,8 +5,14 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
+  Form,
+  Input,
+  Modal,
   Popconfirm,
+  Radio,
   Segmented,
+  Select,
   Space,
   Tag,
   Typography,
@@ -14,11 +20,13 @@ import {
   type ThemeConfig,
 } from 'antd';
 import {
+  DeleteOutlined,
   DownloadOutlined,
   EyeOutlined,
   FilePdfOutlined,
   FormOutlined,
   LayoutOutlined,
+  PlusOutlined,
   ReloadOutlined,
   SaveOutlined,
   UploadOutlined,
@@ -28,6 +36,7 @@ import { generate } from '@pdfme/generator';
 import { Designer, Form as PdfmeForm } from '@pdfme/ui';
 import { useTheme } from '../../theme/ThemeProvider';
 import { useAuth } from '../../context/AuthContext';
+import { apiClient } from '../../services/api';
 import { fetchLogoDataUrl } from '../../utils/schoolLogo';
 import {
   CERTIFICATE_PLUGINS,
@@ -45,16 +54,46 @@ import {
 } from './pdfmeDraft';
 import {
   CERTIFICATE_TEMPLATES,
+  buildBlankStarterTemplate,
   getTemplateById,
+  mergeCertificateTemplates,
   type CertificateTemplateCategory,
   type CertificateTemplateEntry,
+  type SavedCertificateDesignDto,
 } from './pdfmeTemplates';
 
 type DesignerMode = 'design' | 'form' | 'preview';
 type CategoryFilter = 'All' | CertificateTemplateCategory;
 
-const CATEGORY_FILTERS: CategoryFilter[] = ['All', 'Official pdfme', 'Academic', 'Award', 'Formal'];
+const CATEGORY_FILTERS: CategoryFilter[] = ['All', 'Official pdfme', 'Academic', 'Award', 'Formal', 'Custom'];
+const DESIGN_CATEGORIES: CertificateTemplateCategory[] = ['Custom', 'Official pdfme', 'Academic', 'Award', 'Formal'];
 const IMPORTED_TEMPLATE_ID = 'imported';
+
+function extractOrientation(template: Template): 'landscape' | 'portrait' {
+  const base = template.basePdf as { width?: number; height?: number } | undefined;
+  if (base && typeof base.width === 'number' && typeof base.height === 'number') {
+    return base.width >= base.height ? 'landscape' : 'portrait';
+  }
+  return 'landscape';
+}
+
+function generateCustomDesignKey(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `custom-${slug || 'design'}-${rand}`;
+}
+
+function extractApiError(err: unknown, fallback: string): string {
+  const anyErr = err as { response?: { data?: { error?: string; message?: string } }; message?: string };
+  return anyErr?.response?.data?.error || anyErr?.response?.data?.message || anyErr?.message || fallback;
+}
 
 function hasCustomSchoolLogo(template: Template, injectedLogo: string | null): boolean {
   const logoField = template.schemas.flat().find((f) => f.type === 'image' && f.name === 'schoolLogo') as
@@ -198,23 +237,74 @@ export default function CertificateDesignerDraft() {
   const [galleryOpen, setGalleryOpen] = useState<boolean>(true);
   const [dirty, setDirty] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
+  const [savingDesign, setSavingDesign] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [savedDraft, setSavedDraft] = useState<SavedLocalDraft | null>(() => loadLocalDraft());
+  const [savedDesigns, setSavedDesigns] = useState<SavedCertificateDesignDto[]>([]);
+  const [newDesignModalOpen, setNewDesignModalOpen] = useState<boolean>(false);
+  const [saveAsModalOpen, setSaveAsModalOpen] = useState<boolean>(false);
+  const [newDesignForm] = Form.useForm<{
+    name: string;
+    category: CertificateTemplateCategory;
+    orientation: 'landscape' | 'portrait';
+    includeLogo: boolean;
+  }>();
+  const [saveAsForm] = Form.useForm<{
+    name: string;
+    category: CertificateTemplateCategory;
+  }>();
 
   const pdfmeTheme = useMemo(() => buildPdfmeTheme(isDark), [isDark]);
+
+  const allTemplates = useMemo(
+    () => mergeCertificateTemplates(CERTIFICATE_TEMPLATES, savedDesigns),
+    [savedDesigns],
+  );
 
   const filteredTemplates = useMemo(
     () =>
       categoryFilter === 'All'
-        ? CERTIFICATE_TEMPLATES
-        : CERTIFICATE_TEMPLATES.filter((t) => t.category === categoryFilter),
-    [categoryFilter],
+        ? allTemplates
+        : allTemplates.filter((t) => t.category === categoryFilter),
+    [categoryFilter, allTemplates],
   );
 
   const activeEntry = useMemo(
-    () => (activeTemplateId === IMPORTED_TEMPLATE_ID ? undefined : getTemplateById(activeTemplateId)),
-    [activeTemplateId],
+    () =>
+      activeTemplateId === IMPORTED_TEMPLATE_ID
+        ? undefined
+        : allTemplates.find((t) => t.id === activeTemplateId) ?? getTemplateById(activeTemplateId),
+    [activeTemplateId, allTemplates],
   );
+
+  const fetchSavedDesigns = async (): Promise<SavedCertificateDesignDto[]> => {
+    const res = await apiClient.get('/api/admin/certificate-designs');
+    const rows = Array.isArray(res?.data?.data) ? (res.data.data as SavedCertificateDesignDto[]) : [];
+    setSavedDesigns(rows);
+    return rows;
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiClient
+      .get('/api/admin/certificate-designs')
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res?.data?.data) ? (res.data.data as SavedCertificateDesignDto[]) : [];
+        setSavedDesigns(rows);
+        const override = rows.find((r) => r.key === activeTemplateIdRef.current && r.template);
+        if (override && !dirty) {
+          applyTemplateToWorkspace(override.template, override.key, true);
+        }
+      })
+      .catch(() => {
+        // Keep built-in templates available if API cannot be reached.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     activeTemplateIdRef.current = activeTemplateId;
@@ -474,9 +564,163 @@ export default function CertificateDesignerDraft() {
   };
 
   const handleResetTemplate = () => {
-    const target = activeEntry ?? initialEntry;
+    const builtIn = getTemplateById(activeTemplateId);
+    const target = builtIn ?? activeEntry ?? initialEntry;
     applyTemplateToWorkspace(target.template, target.id, true);
     message.info(`Reset to "${target.name}".`);
+  };
+
+  const handleSaveAndApplyDesign = async () => {
+    if (!activeEntry || activeTemplateId === IMPORTED_TEMPLATE_ID) {
+      saveAsForm.setFieldsValue({ name: '', category: 'Custom' });
+      setSaveAsModalOpen(true);
+      return;
+    }
+
+    try {
+      setSavingDesign(true);
+      setError('');
+      const validated = getValidatedCurrentTemplate();
+      const payload = {
+        name: activeEntry.name,
+        description: activeEntry.description,
+        category: activeEntry.category,
+        orientation: extractOrientation(validated),
+        accentColor: activeEntry.accentColor,
+        backgroundColor: activeEntry.backgroundColor,
+        templateJson: JSON.stringify(validated),
+      };
+
+      if (activeEntry.savedDesignId) {
+        await apiClient.put(`/api/admin/certificate-designs/${encodeURIComponent(activeEntry.savedDesignId)}`, payload);
+      } else {
+        await apiClient.post('/api/admin/certificate-designs', {
+          ...payload,
+          key: activeEntry.id,
+          isOverride: true,
+        });
+      }
+
+      await fetchSavedDesigns();
+      baselineTemplateRef.current = cloneDeep(validated);
+      setDirty(false);
+      message.success(`Saved & applied "${activeEntry.name}" for your school.`);
+    } catch (e) {
+      setError(extractApiError(e, 'Could not save and apply the certificate design.'));
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const handleCreateNewDesign = async (values: {
+    name: string;
+    category: CertificateTemplateCategory;
+    orientation: 'landscape' | 'portrait';
+    includeLogo: boolean;
+  }) => {
+    try {
+      setSavingDesign(true);
+      setError('');
+      const trimmedName = values.name.trim();
+      const starter = buildBlankStarterTemplate({
+        orientation: values.orientation,
+        includeLogo: values.includeLogo,
+        accentColor: '#1e3a8a',
+      });
+      const key = generateCustomDesignKey(trimmedName);
+
+      await apiClient.post('/api/admin/certificate-designs', {
+        key,
+        name: trimmedName,
+        description: 'Custom school certificate design.',
+        category: values.category,
+        orientation: values.orientation,
+        accentColor: '#1e3a8a',
+        backgroundColor: '#ffffff',
+        templateJson: JSON.stringify(starter),
+        isOverride: false,
+      });
+
+      await fetchSavedDesigns();
+      setNewDesignModalOpen(false);
+      newDesignForm.resetFields();
+      applyTemplateToWorkspace(starter, key, true);
+      message.success(`Created "${trimmedName}".`);
+    } catch (e) {
+      setError(extractApiError(e, 'Could not create the new design.'));
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const handleSaveAsNewDesign = async (values: {
+    name: string;
+    category: CertificateTemplateCategory;
+  }) => {
+    try {
+      setSavingDesign(true);
+      setError('');
+      const validated = getValidatedCurrentTemplate();
+      const trimmedName = values.name.trim();
+      const key = generateCustomDesignKey(trimmedName);
+      const orientation = extractOrientation(validated);
+
+      await apiClient.post('/api/admin/certificate-designs', {
+        key,
+        name: trimmedName,
+        description: activeEntry?.description || 'Custom school certificate design.',
+        category: values.category,
+        orientation,
+        accentColor: activeEntry?.accentColor || '#1e3a8a',
+        backgroundColor: activeEntry?.backgroundColor || '#ffffff',
+        templateJson: JSON.stringify(validated),
+        isOverride: false,
+      });
+
+      await fetchSavedDesigns();
+      setSaveAsModalOpen(false);
+      saveAsForm.resetFields();
+      applyTemplateToWorkspace(validated, key, true);
+      message.success(`Saved new design "${trimmedName}".`);
+    } catch (e) {
+      setError(extractApiError(e, 'Could not save as a new design.'));
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const handleResetToBuiltInDefault = async () => {
+    if (!activeEntry?.savedDesignId || !activeEntry.isOverride) return;
+    try {
+      setSavingDesign(true);
+      setError('');
+      await apiClient.delete(`/api/admin/certificate-designs/${encodeURIComponent(activeEntry.savedDesignId)}`);
+      await fetchSavedDesigns();
+      const builtIn = getTemplateById(activeEntry.id) ?? initialEntry;
+      applyTemplateToWorkspace(builtIn.template, builtIn.id, true);
+      message.success(`Reset "${builtIn.name}" to default.`);
+    } catch (e) {
+      setError(extractApiError(e, 'Could not reset this design to default.'));
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const handleDeleteCustomDesign = async () => {
+    if (!activeEntry?.savedDesignId || !activeEntry.isCustom) return;
+    try {
+      setSavingDesign(true);
+      setError('');
+      const deletedName = activeEntry.name;
+      await apiClient.delete(`/api/admin/certificate-designs/${encodeURIComponent(activeEntry.savedDesignId)}`);
+      await fetchSavedDesigns();
+      applyTemplateToWorkspace(initialEntry.template, initialEntry.id, true);
+      message.success(`Deleted "${deletedName}".`);
+    } catch (e) {
+      setError(extractApiError(e, 'Could not delete this custom design.'));
+    } finally {
+      setSavingDesign(false);
+    }
   };
 
   const handleGeneratePdf = async () => {
@@ -511,8 +755,8 @@ export default function CertificateDesignerDraft() {
       <Alert
         type="info"
         showIcon
-        message="Local pdfme certificate designer (CSP-safe)"
-        description="Includes all 4 official pdfme playground certificate styles plus school-ready portrait and landscape layouts. Drafts save only in this browser and do not create or alter official certificates. Placeholder labels are shown instead of student data."
+        message="School certificate designer (saved to your school)"
+        description="Edit any template or create a new custom design, then click Save & Apply Design to immediately use it across certificate printing. Your uploaded school logo is injected automatically and never stored inside the layout JSON."
       />
 
       {error && (
@@ -533,7 +777,7 @@ export default function CertificateDesignerDraft() {
           <Space wrap size="small">
             <LayoutOutlined />
             <span>Template Gallery</span>
-            <Tag color="blue">{CERTIFICATE_TEMPLATES.length} templates</Tag>
+            <Tag color="blue">{allTemplates.length} templates</Tag>
             {dirty && <Badge status="warning" text="Unsaved changes" />}
           </Space>
         }
@@ -604,6 +848,12 @@ export default function CertificateDesignerDraft() {
                     <Tag color={entry.orientation === 'landscape' ? 'geekblue' : 'purple'} style={{ marginInlineEnd: 0, fontSize: 11 }}>
                       {entry.orientation === 'landscape' ? 'A4 Landscape' : 'A4 Portrait'}
                     </Tag>
+                    {entry.isOverride && (
+                      <Tag color="gold" style={{ marginInlineEnd: 0, fontSize: 11 }}>Customized</Tag>
+                    )}
+                    {entry.isCustom && (
+                      <Tag color="green" style={{ marginInlineEnd: 0, fontSize: 11 }}>Custom</Tag>
+                    )}
                   </Space>
                   <Typography.Text type="secondary" style={{ fontSize: 11.5, lineHeight: 1.35 }}>
                     {entry.description}
@@ -662,7 +912,67 @@ export default function CertificateDesignerDraft() {
           </Space>
 
           <Space wrap size="small">
-            <Button icon={<SaveOutlined />} onClick={handleSaveDraft}>
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => {
+                newDesignForm.setFieldsValue({
+                  name: '',
+                  category: 'Custom',
+                  orientation: 'landscape',
+                  includeLogo: true,
+                });
+                setNewDesignModalOpen(true);
+              }}
+            >
+              New Design
+            </Button>
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
+              loading={savingDesign}
+              onClick={() => void handleSaveAndApplyDesign()}
+            >
+              Save &amp; Apply Design
+            </Button>
+            <Button
+              onClick={() => {
+                saveAsForm.setFieldsValue({
+                  name: activeEntry ? `${activeEntry.name} Copy` : '',
+                  category: 'Custom',
+                });
+                setSaveAsModalOpen(true);
+              }}
+            >
+              Save as New Design
+            </Button>
+            {activeEntry?.isOverride && activeEntry.savedDesignId && (
+              <Popconfirm
+                title="Reset to default?"
+                description="This removes your school's customized layout for this built-in template."
+                okText="Reset to default"
+                cancelText="Cancel"
+                onConfirm={() => void handleResetToBuiltInDefault()}
+              >
+                <Button icon={<ReloadOutlined />} loading={savingDesign}>
+                  Reset to default
+                </Button>
+              </Popconfirm>
+            )}
+            {activeEntry?.isCustom && activeEntry.savedDesignId && (
+              <Popconfirm
+                title={`Delete "${activeEntry.name}"?`}
+                description="This permanently removes this custom design from your school."
+                okText="Delete design"
+                okButtonProps={{ danger: true }}
+                cancelText="Cancel"
+                onConfirm={() => void handleDeleteCustomDesign()}
+              >
+                <Button danger icon={<DeleteOutlined />} loading={savingDesign}>
+                  Delete design
+                </Button>
+              </Popconfirm>
+            )}
+            <Button onClick={handleSaveDraft}>
               Save draft
             </Button>
             {savedDraft && (
@@ -691,7 +1001,7 @@ export default function CertificateDesignerDraft() {
               disabled={!dirty}
             >
               <Button icon={<ReloadOutlined />} onClick={() => !dirty && handleResetTemplate()}>
-                Reset template
+                Revert edits
               </Button>
             </Popconfirm>
             <Button icon={<UploadOutlined />} onClick={() => fileInputRef.current?.click()}>
@@ -708,7 +1018,6 @@ export default function CertificateDesignerDraft() {
               Export JSON
             </Button>
             <Button
-              type="primary"
               icon={<FilePdfOutlined />}
               loading={busy}
               onClick={() => void handleGeneratePdf()}
@@ -718,6 +1027,79 @@ export default function CertificateDesignerDraft() {
           </Space>
         </div>
       </Card>
+
+      {/* New Design Modal */}
+      <Modal
+        title="Create New Certificate Design"
+        open={newDesignModalOpen}
+        onCancel={() => setNewDesignModalOpen(false)}
+        okText="Create Design"
+        confirmLoading={savingDesign}
+        onOk={() => void newDesignForm.submit()}
+        destroyOnClose
+      >
+        <Form
+          form={newDesignForm}
+          layout="vertical"
+          initialValues={{ name: '', category: 'Custom', orientation: 'landscape', includeLogo: true }}
+          onFinish={(values) => void handleCreateNewDesign(values)}
+        >
+          <Form.Item
+            name="name"
+            label="Design Name"
+            rules={[
+              { required: true, message: 'Enter a design name.' },
+              { max: 80, message: 'Keep the name under 80 characters.' },
+            ]}
+          >
+            <Input placeholder="e.g. Annual Sports Merit" maxLength={80} />
+          </Form.Item>
+          <Form.Item name="category" label="Category" rules={[{ required: true }]}>
+            <Select options={DESIGN_CATEGORIES.map((c) => ({ value: c, label: c }))} />
+          </Form.Item>
+          <Form.Item name="orientation" label="Orientation" rules={[{ required: true }]}>
+            <Radio.Group>
+              <Radio.Button value="landscape">Landscape A4</Radio.Button>
+              <Radio.Button value="portrait">Portrait A4</Radio.Button>
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item name="includeLogo" valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Checkbox>Include school logo slot</Checkbox>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Save as New Design Modal */}
+      <Modal
+        title="Save as New Design"
+        open={saveAsModalOpen}
+        onCancel={() => setSaveAsModalOpen(false)}
+        okText="Save Design"
+        confirmLoading={savingDesign}
+        onOk={() => void saveAsForm.submit()}
+        destroyOnClose
+      >
+        <Form
+          form={saveAsForm}
+          layout="vertical"
+          initialValues={{ name: '', category: 'Custom' }}
+          onFinish={(values) => void handleSaveAsNewDesign(values)}
+        >
+          <Form.Item
+            name="name"
+            label="Design Name"
+            rules={[
+              { required: true, message: 'Enter a design name.' },
+              { max: 80, message: 'Keep the name under 80 characters.' },
+            ]}
+          >
+            <Input placeholder="e.g. School Blue Variant" maxLength={80} />
+          </Form.Item>
+          <Form.Item name="category" label="Category" rules={[{ required: true }]}>
+            <Select options={DESIGN_CATEGORIES.map((c) => ({ value: c, label: c }))} />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       {/* Canvas Container */}
       <Card
