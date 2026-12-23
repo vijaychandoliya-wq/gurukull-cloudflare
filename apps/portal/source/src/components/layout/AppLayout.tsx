@@ -39,6 +39,7 @@ import {LanguageSwitcher} from '../LanguageSwitcher';
 import {useLanguage} from '../../i18n/LanguageProvider';
 import {navigationText} from '../../i18n/navigation';
 import {detailTrail,parentWithReturnContext} from './navigationTrail';
+import {resolveSafeLogoUrl} from '../../utils/schoolLogo';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -75,6 +76,7 @@ function translateNavigation(items:MenuProps['items'],locale:string):MenuProps['
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [collapsed, setCollapsed] = useState(false);
   const { user, schoolCode, schoolName, academicYear, schoolLogo, logout,hasRole } = useAuth();
+  const safeSchoolLogo = resolveSafeLogoUrl(schoolLogo);
   const {locale}=useLanguage();
   const adminMenu=translateNavigation(MENU,locale);
   const text=(label:string)=>navigationText(locale,label);
@@ -197,10 +199,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       >
         <div className="gk-brand">
           <Avatar
+            className="gk-school-avatar"
             shape="square"
             size={42}
-            src={schoolLogo || undefined}
-            style={{ background: schoolLogo ? 'transparent' : '#2563eb' }}
+            src={safeSchoolLogo || undefined}
+            alt={schoolName || 'Gurukul'}
+            style={{ background: safeSchoolLogo ? 'transparent' : '#2563eb' }}
           >
             {(schoolName || 'Gurukul').charAt(0)}
           </Avatar>
@@ -286,6 +290,16 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               </Popover>
 
             {schoolCode && <Tag color="blue">{schoolCode}</Tag>}
+            {safeSchoolLogo && (
+              <Avatar
+                className="gk-header-school-avatar"
+                shape="square"
+                size={28}
+                src={safeSchoolLogo}
+                alt={schoolName || 'School logo'}
+                style={{ background: 'transparent' }}
+              />
+            )}
             <Dropdown menu={{ items: userMenu }} placement="bottomRight" trigger={['click']}>
               <Button type="text" className="gk-profile-button">
                 <Avatar icon={<UserOutlined />} />

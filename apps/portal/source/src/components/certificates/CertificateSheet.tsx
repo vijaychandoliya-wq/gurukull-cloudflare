@@ -3,6 +3,8 @@ import { Alert, App, Button, Card, Descriptions, Segmented, Space, Tag, Typograp
 import { DownloadOutlined, PrinterOutlined } from '@ant-design/icons';
 import { cloneDeep, type Schema, type Template } from '@pdfme/common';
 import { Form as PdfmeForm } from '@pdfme/ui';
+import { useAuth } from '../../context/AuthContext';
+import { fetchLogoDataUrl } from '../../utils/schoolLogo';
 import {
   CERTIFICATE_PLUGINS,
   DEFAULT_TEMPLATE_ID,
@@ -56,9 +58,10 @@ export function buildPdfmePreviewTheme(isDark: boolean): Record<string, unknown>
 export function buildIssuedCertificatePayload(
   record: CertificateRecord,
   template: Template,
+  logoDataUrl?: string | null,
 ): { template: Template; inputs: Record<string, string> } {
   const cloned = cloneDeep(template);
-  const inputs = mapCertificateRecordToPdfmeInputs(record, cloned);
+  const inputs = mapCertificateRecordToPdfmeInputs(record, cloned, logoDataUrl);
   const base = cloned.basePdf as { width: number; height: number };
 
   for (const pageSchemas of cloned.schemas) {
@@ -284,18 +287,20 @@ export function CertificateTemplateGallery({
 export function CertificateSheet({
   record,
   templateEntry,
+  logoDataUrl,
   isDark = false,
 }: {
   record: CertificateRecord;
   templateEntry: CertificateTemplateEntry;
+  logoDataUrl?: string | null;
   isDark?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [previewError, setPreviewError] = useState<string>('');
 
   const payload = useMemo(
-    () => buildIssuedCertificatePayload(record, templateEntry.template),
-    [record, templateEntry],
+    () => buildIssuedCertificatePayload(record, templateEntry.template, logoDataUrl),
+    [record, templateEntry, logoDataUrl],
   );
   const pdfmeTheme = useMemo(() => buildPdfmePreviewTheme(isDark), [isDark]);
   const voided = isVoidCertificate(record);
@@ -439,8 +444,30 @@ export function CertificatePrintWorkspace({
   isDark?: boolean;
 }) {
   const { message } = App.useApp();
+  const { schoolLogo } = useAuth();
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<'download' | 'print' | null>(null);
   const disposeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!schoolLogo) {
+      setLogoDataUrl(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+    void fetchLogoDataUrl(schoolLogo)
+      .then((dataUrl) => {
+        if (!cancelled) setLogoDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setLogoDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [schoolLogo]);
 
   useEffect(() => () => {
     disposeRef.current?.();
@@ -458,7 +485,7 @@ export function CertificatePrintWorkspace({
       onError('');
       const mod = await import('./printCertificate');
       disposeRef.current = mod.disposeCertificatePrint;
-      await mod.downloadCertificatePdf(record, templateEntry);
+      await mod.downloadCertificatePdf(record, templateEntry, logoDataUrl);
       message.success('PDF downloaded.');
     } catch (e: any) {
       onError(e.message || 'PDF generation failed. Please try again.');
@@ -474,7 +501,7 @@ export function CertificatePrintWorkspace({
       onError('');
       const mod = await import('./printCertificate');
       disposeRef.current = mod.disposeCertificatePrint;
-      const result = await mod.openCertificatePdfForPrint(record, templateEntry);
+      const result = await mod.openCertificatePdfForPrint(record, templateEntry, logoDataUrl);
       if (result === 'downloaded') {
         message.info('Popup was blocked, so the PDF was downloaded instead.');
       }
@@ -521,7 +548,14 @@ export function CertificatePrintWorkspace({
         </Typography.Text>
       </Space>
 
-      {record && <CertificateSheet record={record} templateEntry={templateEntry} isDark={isDark} />}
+      {record && (
+        <CertificateSheet
+          record={record}
+          templateEntry={templateEntry}
+          logoDataUrl={logoDataUrl}
+          isDark={isDark}
+        />
+      )}
     </Space>
   );
 }

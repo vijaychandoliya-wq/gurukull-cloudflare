@@ -9,15 +9,21 @@ import {
   DRAFT_FIELDS,
   LEGACY_DESIGN_MAP,
   MAX_DRAFT_BYTES,
+  applySchoolLogoToTemplate,
   draftInputs,
   initialDraft,
   isTemplateDirty,
   mapCertificateRecordToPdfmeInputs,
+  normalizeSchoolLogoDataUrl,
   parseDraft,
   reconcileDraftInputs,
   resolveTemplateId,
+  stripInjectedSchoolLogo,
 } from './pdfmeDraft';
 import { CERTIFICATE_TEMPLATES, getTemplateById } from './pdfmeTemplates';
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 describe('certificate template gallery', () => {
   it('includes all 4 official pdfme certificate templates plus school-ready variants', () => {
@@ -70,9 +76,20 @@ describe('certificate template gallery', () => {
       }
 
       // Core Gurukull placeholders are present
-      for (const placeholder of ['schoolName', 'certificateTitle', 'studentName', 'bodyText', 'issueDate', 'serialNo', 'qrCode']) {
+      for (const placeholder of ['schoolLogo', 'schoolName', 'certificateTitle', 'studentName', 'bodyText', 'issueDate', 'serialNo', 'qrCode']) {
         expect(seen.has(placeholder), `${entry.id} missing ${placeholder}`).toBe(true);
       }
+
+      // Every template includes an empty schoolLogo image slot by default (no fake emblem).
+      const logoField = roundTripped.schemas[0].find((f) => f.name === 'schoolLogo') as
+        | { type: string; content?: string; width: number; height: number; position: { x: number; y: number } }
+        | undefined;
+      expect(logoField?.type, `${entry.id} schoolLogo type`).toBe('image');
+      expect(logoField?.content ?? '', `${entry.id} schoolLogo default content`).toBe('');
+      expect(logoField!.position.x, `${entry.id} schoolLogo x bounds`).toBeGreaterThanOrEqual(0);
+      expect(logoField!.position.y, `${entry.id} schoolLogo y bounds`).toBeGreaterThanOrEqual(0);
+      expect(logoField!.position.x + logoField!.width, `${entry.id} schoolLogo right bounds`).toBeLessThanOrEqual(base.width);
+      expect(logoField!.position.y + logoField!.height, `${entry.id} schoolLogo bottom bounds`).toBeLessThanOrEqual(base.height);
     }
   });
 
@@ -139,13 +156,15 @@ describe('certificate layout drafts & PDF generation', () => {
     }
   });
 
-  it('generates real PDFs for all 10 gallery templates', async () => {
+  it('generates real PDFs for all 10 gallery templates with empty schoolLogo', async () => {
     expect(CERTIFICATE_TEMPLATES).toHaveLength(10);
     for (const entry of CERTIFICATE_TEMPLATES) {
       const template = parseDraft(JSON.stringify(entry.template));
+      const inputs = draftInputs(template);
+      expect(inputs.schoolLogo, entry.id).toBe('');
       const bytes = await generate({
         template,
-        inputs: [draftInputs(template)],
+        inputs: [inputs],
         plugins: CERTIFICATE_PLUGINS,
       });
       const pdf = await PDFDocument.load(bytes);
@@ -153,6 +172,50 @@ describe('certificate layout drafts & PDF generation', () => {
       const { width, height } = pdf.getPage(0).getSize();
       expect(entry.orientation === 'landscape' ? width > height : height > width, entry.id).toBe(true);
     }
+  });
+
+  it('threads PNG schoolLogo data URI cleanly across all 10 templates and rejects remote/non-image URLs', async () => {
+    expect(normalizeSchoolLogoDataUrl(null)).toBe('');
+    expect(normalizeSchoolLogoDataUrl('')).toBe('');
+    expect(normalizeSchoolLogoDataUrl('https://example.com/logo.png')).toBe('');
+    expect(normalizeSchoolLogoDataUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBe('');
+    expect(normalizeSchoolLogoDataUrl(TINY_PNG_DATA_URL)).toBe(TINY_PNG_DATA_URL);
+
+    for (const entry of CERTIFICATE_TEMPLATES) {
+      const template = parseDraft(JSON.stringify(entry.template));
+      const inputs = draftInputs(template, TINY_PNG_DATA_URL);
+      expect(inputs.schoolLogo, entry.id).toBe(TINY_PNG_DATA_URL);
+      const mapped = mapCertificateRecordToPdfmeInputs({ schoolName: 'School Alpha' }, template, TINY_PNG_DATA_URL);
+      expect(mapped.schoolLogo, entry.id).toBe(TINY_PNG_DATA_URL);
+      const mappedEmpty = mapCertificateRecordToPdfmeInputs({ schoolName: 'School Alpha' }, template, null);
+      expect(mappedEmpty.schoolLogo, entry.id).toBe('');
+
+      const bytes = await generate({
+        template,
+        inputs: [inputs],
+        plugins: CERTIFICATE_PLUGINS,
+      });
+      const pdf = await PDFDocument.load(bytes);
+      expect(pdf.getPageCount(), entry.id).toBe(1);
+      const { width, height } = pdf.getPage(0).getSize();
+      expect(entry.orientation === 'landscape' ? width > height : height > width, entry.id).toBe(true);
+    }
+
+    const base = getTemplateById('pdfme-certificate-black')!.template;
+    const injected = applySchoolLogoToTemplate(base, TINY_PNG_DATA_URL);
+    expect((injected.schemas[0].find((f) => f.name === 'schoolLogo') as { content?: string }).content).toBe(
+      TINY_PNG_DATA_URL,
+    );
+    const stripped = stripInjectedSchoolLogo(injected, TINY_PNG_DATA_URL);
+    expect((stripped.schemas[0].find((f) => f.name === 'schoolLogo') as { content?: string }).content).toBe('');
+
+    const customLogo =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const withCustom = applySchoolLogoToTemplate(base, customLogo);
+    const preserved = stripInjectedSchoolLogo(withCustom, TINY_PNG_DATA_URL);
+    expect((preserved.schemas[0].find((f) => f.name === 'schoolLogo') as { content?: string }).content).toBe(
+      customLogo,
+    );
   });
 
   it('returns empty string for empty image, signature, and svg fields and generates PDF without crashing', async () => {

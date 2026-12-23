@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { PDFDocument } from '@pdfme/pdf-lib';
 import {
+  CertificatePrintWorkspace,
   CertificateSheet,
   buildIssuedCertificatePayload,
   buildPdfmePreviewTheme,
@@ -18,6 +19,20 @@ import {
   generateCertificatePdf,
   openCertificatePdfForPrint,
 } from './printCertificate';
+
+const mockUseAuth = vi.fn(() => ({ schoolLogo: null as string | null }));
+const mockFetchLogoDataUrl = vi.fn(async (_url?: string | null) => null as string | null);
+
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => mockUseAuth(),
+}));
+
+vi.mock('../../utils/schoolLogo', () => ({
+  fetchLogoDataUrl: (url?: string | null) => mockFetchLogoDataUrl(url),
+}));
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const sampleSnapshot: CertificateRecord = {
   id: 'cert-1',
@@ -125,16 +140,119 @@ describe('pdfme-backed CertificateSheet', () => {
     expect(formatVoidLabel({ status: 'void', voidReason: ' ' })).toBe('VOID');
   });
 
-  it('generates valid PDFs with VOID markings for both landscape and portrait templates', async () => {
+  it('generates valid PDFs with VOID markings for both landscape and portrait templates with or without schoolLogo', async () => {
     const landscape = getTemplateById('pdfme-certificate-black')!;
     const portrait = getTemplateById('transfer-bonafide-portrait')!;
 
     for (const entry of [landscape, portrait]) {
-      const bytes = await generateCertificatePdf(sampleSnapshot, entry);
-      const pdf = await PDFDocument.load(bytes);
-      expect(pdf.getPageCount()).toBe(1);
-      const { width, height } = pdf.getPage(0).getSize();
-      expect(entry.orientation === 'landscape' ? width > height : height > width).toBe(true);
+      for (const logo of [null, TINY_PNG_DATA_URL]) {
+        const bytes = await generateCertificatePdf(sampleSnapshot, entry, logo);
+        const pdf = await PDFDocument.load(bytes);
+        expect(pdf.getPageCount()).toBe(1);
+        const { width, height } = pdf.getPage(0).getSize();
+        expect(entry.orientation === 'landscape' ? width > height : height > width).toBe(true);
+      }
+    }
+  });
+
+  it('bakes uploaded schoolLogo into readOnly issued payload and defaults to empty string when unset', () => {
+    const entry = getTemplateById('pdfme-certificate-blue')!;
+    const withLogo = buildIssuedCertificatePayload(sampleSnapshot, entry.template, TINY_PNG_DATA_URL);
+    const logoSchema = withLogo.template.schemas[0].find((s) => s.name === 'schoolLogo') as
+      | { content?: string; readOnly?: boolean }
+      | undefined;
+    expect(withLogo.inputs.schoolLogo).toBe(TINY_PNG_DATA_URL);
+    expect(logoSchema?.content).toBe(TINY_PNG_DATA_URL);
+    expect(logoSchema?.readOnly).toBe(true);
+
+    const withoutLogo = buildIssuedCertificatePayload(sampleSnapshot, entry.template, null);
+    const emptyLogoSchema = withoutLogo.template.schemas[0].find((s) => s.name === 'schoolLogo') as
+      | { content?: string; readOnly?: boolean }
+      | undefined;
+    expect(withoutLogo.inputs.schoolLogo).toBe('');
+    expect(emptyLogoSchema?.content).toBe('');
+    expect(emptyLogoSchema?.readOnly).toBe(true);
+  });
+
+  it('fetches schoolLogo in CertificatePrintWorkspace and forwards the PNG data URI to download/print PDFs', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const origMatchMedia = window.matchMedia;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const mod = await import('./printCertificate');
+    const downloadSpy = vi.spyOn(mod, 'downloadCertificatePdf').mockResolvedValue(undefined);
+    const printSpy = vi.spyOn(mod, 'openCertificatePdfForPrint').mockResolvedValue('opened');
+
+    mockUseAuth.mockReturnValue({ schoolLogo: '/api/public/school-logo/RAJESH?v=abc123' });
+    mockFetchLogoDataUrl.mockResolvedValue(TINY_PNG_DATA_URL);
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    URL.createObjectURL = vi.fn(() => 'blob:test/logo-pdf');
+    URL.revokeObjectURL = vi.fn();
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          <CertificatePrintWorkspace
+            record={{ ...sampleSnapshot, status: 'issued', voidReason: null }}
+            designParam="pdfme-certificate-black"
+            onSelectDesign={vi.fn()}
+            onError={vi.fn()}
+          />,
+        );
+      });
+
+      expect(mockFetchLogoDataUrl).toHaveBeenCalledWith('/api/public/school-logo/RAJESH?v=abc123');
+      const buttons = Array.from(host.querySelectorAll('button'));
+      const downloadBtn = buttons.find((b) => b.textContent?.includes('Download PDF'));
+      const printBtn = buttons.find((b) => b.textContent?.includes('Open PDF to print'));
+      expect(downloadBtn).toBeDefined();
+      expect(printBtn).toBeDefined();
+
+      await act(async () => {
+        downloadBtn!.click();
+      });
+      await act(async () => {
+        printBtn!.click();
+      });
+
+      expect(downloadSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ certificateNo: 'TC-2026-001' }),
+        expect.objectContaining({ id: 'pdfme-certificate-black' }),
+        TINY_PNG_DATA_URL,
+      );
+      expect(printSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ certificateNo: 'TC-2026-001' }),
+        expect.objectContaining({ id: 'pdfme-certificate-black' }),
+        TINY_PNG_DATA_URL,
+      );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      downloadSpy.mockRestore();
+      printSpy.mockRestore();
+      clickSpy.mockRestore();
+      mockUseAuth.mockReturnValue({ schoolLogo: null });
+      mockFetchLogoDataUrl.mockResolvedValue(null);
+      window.matchMedia = origMatchMedia;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      disposeCertificatePrint();
     }
   });
 

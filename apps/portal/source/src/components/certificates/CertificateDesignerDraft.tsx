@@ -27,9 +27,12 @@ import { cloneDeep, type Schema, type Template } from '@pdfme/common';
 import { generate } from '@pdfme/generator';
 import { Designer, Form as PdfmeForm } from '@pdfme/ui';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useAuth } from '../../context/AuthContext';
+import { fetchLogoDataUrl } from '../../utils/schoolLogo';
 import {
   CERTIFICATE_PLUGINS,
   DEFAULT_TEMPLATE_ID,
+  applySchoolLogoToTemplate,
   clearLocalDraft,
   draftInputs,
   isTemplateDirty,
@@ -37,6 +40,7 @@ import {
   parseDraft,
   reconcileDraftInputs,
   saveLocalDraft,
+  stripInjectedSchoolLogo,
   type SavedLocalDraft,
 } from './pdfmeDraft';
 import {
@@ -51,6 +55,14 @@ type CategoryFilter = 'All' | CertificateTemplateCategory;
 
 const CATEGORY_FILTERS: CategoryFilter[] = ['All', 'Official pdfme', 'Academic', 'Award', 'Formal'];
 const IMPORTED_TEMPLATE_ID = 'imported';
+
+function hasCustomSchoolLogo(template: Template, injectedLogo: string | null): boolean {
+  const logoField = template.schemas.flat().find((f) => f.type === 'image' && f.name === 'schoolLogo') as
+    | (Schema & { content?: unknown })
+    | undefined;
+  const content = typeof logoField?.content === 'string' ? logoField.content.trim() : '';
+  return content.length > 0 && content !== (injectedLogo ?? '');
+}
 
 function toReadOnlyPreviewTemplate(template: Template, inputs: Record<string, string>): Template {
   const cloned = cloneDeep(template);
@@ -160,6 +172,7 @@ export default function CertificateDesignerDraft() {
   const { message } = App.useApp();
   const { token } = antdTheme.useToken();
   const { resolvedTheme } = useTheme();
+  const { schoolLogo } = useAuth();
   const isDark = resolvedTheme === 'dark';
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -167,6 +180,7 @@ export default function CertificateDesignerDraft() {
   const formRef = useRef<PdfmeForm | null>(null);
   const previewRef = useRef<PdfmeForm | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const logoDataUrlRef = useRef<string | null>(null);
 
   const initialEntry = getTemplateById(DEFAULT_TEMPLATE_ID) ?? CERTIFICATE_TEMPLATES[0];
   const initialTpl = useMemo(() => cloneDeep(initialEntry.template), [initialEntry]);
@@ -180,6 +194,7 @@ export default function CertificateDesignerDraft() {
   const [templateVersion, setTemplateVersion] = useState<number>(0);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
   const [mode, setMode] = useState<DesignerMode>('design');
+  const modeRef = useRef<DesignerMode>('design');
   const [galleryOpen, setGalleryOpen] = useState<boolean>(true);
   const [dirty, setDirty] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
@@ -205,6 +220,50 @@ export default function CertificateDesignerDraft() {
     activeTemplateIdRef.current = activeTemplateId;
   }, [activeTemplateId]);
 
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  // Seed uploaded school logo into Design, Form, Preview, and Generate PDF without marking drafts dirty.
+  useEffect(() => {
+    let cancelled = false;
+    const applyLoadedLogo = (dataUrl: string | null) => {
+      if (cancelled) return;
+      const prevInjected = logoDataUrlRef.current;
+      if (prevInjected === dataUrl) return;
+      logoDataUrlRef.current = dataUrl;
+
+      const currentRaw = designerRef.current ? designerRef.current.getTemplate() : templateRef.current;
+      if (hasCustomSchoolLogo(currentRaw, prevInjected)) return;
+
+      const clean = stripInjectedSchoolLogo(currentRaw, prevInjected);
+      const nextTemplate = applySchoolLogoToTemplate(clean, dataUrl);
+      templateRef.current = nextTemplate;
+      inputsRef.current = { ...inputsRef.current, schoolLogo: dataUrl ?? '' };
+
+      if (modeRef.current === 'design' && designerRef.current) {
+        designerRef.current.updateTemplate(nextTemplate);
+      } else {
+        setTemplateVersion((v) => v + 1);
+      }
+    };
+
+    if (!schoolLogo) {
+      applyLoadedLogo(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void fetchLogoDataUrl(schoolLogo)
+      .then(applyLoadedLogo)
+      .catch(() => applyLoadedLogo(null));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [schoolLogo]);
+
   const syncTemplateFromActiveInstance = (): Template => {
     if (designerRef.current) {
       const prevTemplate = templateRef.current;
@@ -217,7 +276,8 @@ export default function CertificateDesignerDraft() {
 
   const getValidatedCurrentTemplate = (): Template => {
     const raw = syncTemplateFromActiveInstance();
-    return parseDraft(JSON.stringify(raw));
+    const portable = stripInjectedSchoolLogo(raw, logoDataUrlRef.current);
+    return parseDraft(JSON.stringify(portable));
   };
 
   // Mount/switch @pdfme/ui Designer or Form (editable / read-only preview) instance when mode changes.
@@ -243,14 +303,16 @@ export default function CertificateDesignerDraft() {
       instance.onChangeTemplate((updated) => {
         inputsRef.current = reconcileDraftInputs(templateRef.current, updated, inputsRef.current);
         templateRef.current = cloneDeep(updated);
-        setDirty(isTemplateDirty(updated, baselineTemplateRef.current));
+        const portable = stripInjectedSchoolLogo(updated, logoDataUrlRef.current);
+        setDirty(isTemplateDirty(portable, baselineTemplateRef.current));
       });
       instance.onSaveTemplate((updated) => {
         inputsRef.current = reconcileDraftInputs(templateRef.current, updated, inputsRef.current);
         templateRef.current = cloneDeep(updated);
-        const saved = saveLocalDraft(activeTemplateIdRef.current, updated);
+        const portable = stripInjectedSchoolLogo(updated, logoDataUrlRef.current);
+        const saved = saveLocalDraft(activeTemplateIdRef.current, portable);
         if (saved) {
-          baselineTemplateRef.current = cloneDeep(updated);
+          baselineTemplateRef.current = cloneDeep(portable);
           setSavedDraft(saved);
           setDirty(false);
           message.success('Draft saved locally in this browser.');
@@ -308,21 +370,23 @@ export default function CertificateDesignerDraft() {
   }, [mode, pdfmeTheme, templateVersion]);
 
   const applyTemplateToWorkspace = (nextTemplate: Template, nextTemplateId: string, markClean = true) => {
-    const safeClone = cloneDeep(nextTemplate);
-    templateRef.current = safeClone;
+    const cleanClone = stripInjectedSchoolLogo(cloneDeep(nextTemplate), logoDataUrlRef.current);
+    const keepCustomLogo = hasCustomSchoolLogo(cleanClone, logoDataUrlRef.current);
+    const displayClone = keepCustomLogo ? cleanClone : applySchoolLogoToTemplate(cleanClone, logoDataUrlRef.current);
+    templateRef.current = displayClone;
     if (markClean) {
-      baselineTemplateRef.current = cloneDeep(safeClone);
+      baselineTemplateRef.current = cloneDeep(cleanClone);
       setDirty(false);
     } else {
-      setDirty(isTemplateDirty(safeClone, baselineTemplateRef.current));
+      setDirty(isTemplateDirty(cleanClone, baselineTemplateRef.current));
     }
-    inputsRef.current = draftInputs(safeClone);
+    inputsRef.current = draftInputs(displayClone, keepCustomLogo ? null : logoDataUrlRef.current);
     activeTemplateIdRef.current = nextTemplateId;
     setActiveTemplateId(nextTemplateId);
     setError('');
 
     if (mode === 'design' && designerRef.current) {
-      designerRef.current.updateTemplate(safeClone);
+      designerRef.current.updateTemplate(displayClone);
     } else {
       // Re-mount Form/Preview in the current mode with the newly selected template.
       setTemplateVersion((v) => v + 1);
@@ -339,9 +403,10 @@ export default function CertificateDesignerDraft() {
       setError('');
       if (mode === 'design' && designerRef.current) {
         const prevTemplate = templateRef.current;
-        const latest = parseDraft(JSON.stringify(designerRef.current.getTemplate()));
-        inputsRef.current = reconcileDraftInputs(prevTemplate, latest, inputsRef.current);
-        templateRef.current = latest;
+        const raw = designerRef.current.getTemplate();
+        parseDraft(JSON.stringify(stripInjectedSchoolLogo(raw, logoDataUrlRef.current)));
+        inputsRef.current = reconcileDraftInputs(prevTemplate, raw, inputsRef.current);
+        templateRef.current = cloneDeep(raw);
       }
       setMode(nextMode);
     } catch (e) {
@@ -419,7 +484,9 @@ export default function CertificateDesignerDraft() {
       setBusy(true);
       setError('');
       const validated = getValidatedCurrentTemplate();
-      const inputs = [{ ...draftInputs(validated), ...inputsRef.current }];
+      const useInjectedLogo = !hasCustomSchoolLogo(templateRef.current, logoDataUrlRef.current);
+      const baseInputs = draftInputs(validated, useInjectedLogo ? logoDataUrlRef.current : null);
+      const inputs = [{ ...baseInputs, ...inputsRef.current }];
       const bytes = await generate({
         template: validated,
         inputs,

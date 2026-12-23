@@ -1,4 +1,4 @@
-import { checkTemplate, type Plugins, type Schema, type Template } from '@pdfme/common';
+import { checkTemplate, cloneDeep, type Plugins, type Schema, type Template } from '@pdfme/common';
 import {
   barcodes,
   checkbox,
@@ -304,16 +304,69 @@ function humanizeFieldName(name: string): string {
 }
 
 /**
+ * Normalizes an optional school logo data URI for pdfme `image` schemas.
+ * Rejects non-image/remote strings so CSP stays strict and empty values stay `''`.
+ */
+export function normalizeSchoolLogoDataUrl(logoDataUrl?: string | null): string {
+  if (typeof logoDataUrl !== 'string') return '';
+  const trimmed = logoDataUrl.trim().replace(/^data:image\/jpg;base64,/i, 'data:image/jpeg;base64,');
+  return /^data:image\/(?:png|jpeg);base64,/i.test(trimmed) ? trimmed : '';
+}
+
+/**
+ * Returns a cloned template with every `schoolLogo` image field seeded to the
+ * provided data URI (or cleared to `''` when absent / matching a replaced logo).
+ */
+export function applySchoolLogoToTemplate(template: Template, logoDataUrl?: string | null): Template {
+  const normalized = normalizeSchoolLogoDataUrl(logoDataUrl);
+  const cloned = cloneDeep(template);
+  cloned.schemas = cloned.schemas.map((page) =>
+    page.map((field) => {
+      if (field.type === 'image' && field.name === 'schoolLogo') {
+        return { ...field, content: normalized } as Schema;
+      }
+      return field;
+    }),
+  );
+  return cloned;
+}
+
+/**
+ * Removes an auto-injected session logo from `schoolLogo` before validation,
+ * dirty-checking, local draft persistence, or JSON export so large base64 logos
+ * never exceed draft byte limits or leak between schools. Custom designer-picked
+ * logos (different from `injectedLogoDataUrl`) are preserved untouched.
+ */
+export function stripInjectedSchoolLogo(template: Template, injectedLogoDataUrl?: string | null): Template {
+  const normalized = normalizeSchoolLogoDataUrl(injectedLogoDataUrl);
+  if (!normalized) return template;
+  const cloned = cloneDeep(template);
+  cloned.schemas = cloned.schemas.map((page) =>
+    page.map((field) => {
+      const f = field as Schema & { content?: unknown };
+      if (f.type === 'image' && f.name === 'schoolLogo' && f.content === normalized) {
+        return { ...f, content: '' } as Schema;
+      }
+      return field;
+    }),
+  );
+  return cloned;
+}
+
+/**
  * Produces neutral placeholder inputs for Form/Viewer preview and proof PDFs.
  * Uses each field's configured `content` when present (e.g., decorative SVGs,
  * QR placeholder strings, label text) so rendered proofs match the template
  * without inventing real student or school data.
  */
-export function draftInputs(template: Template): Record<string, string> {
+export function draftInputs(template: Template, logoDataUrl?: string | null): Record<string, string> {
+  const normalizedLogo = normalizeSchoolLogoDataUrl(logoDataUrl);
   const entries: [string, string][] = [];
   for (const field of template.schemas.flat()) {
     const f = field as Schema & { content?: unknown };
-    if (typeof f.content === 'string' && f.content.length > 0) {
+    if (f.type === 'image' && f.name === 'schoolLogo' && normalizedLogo) {
+      entries.push([f.name, normalizedLogo]);
+    } else if (typeof f.content === 'string' && f.content.length > 0) {
       entries.push([f.name, f.content]);
     } else if (f.type === 'qrcode') {
       entries.push([f.name, 'VERIFY:CERT-SERIAL-NO']);
@@ -384,8 +437,9 @@ function cleanText(value?: string | null): string {
 export function mapCertificateRecordToPdfmeInputs(
   record: CertificateRecordLike,
   template: Template,
+  logoDataUrl?: string | null,
 ): Record<string, string> {
-  const base = draftInputs(template);
+  const base = draftInputs(template, logoDataUrl);
   const fieldNames = new Set(template.schemas.flat().map((f) => f.name));
   const hasCoSignatory = fieldNames.has('coSignatoryName');
 

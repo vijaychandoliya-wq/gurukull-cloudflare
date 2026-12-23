@@ -33,6 +33,7 @@ import {registerMemberWorkspace} from './member-workspace.js';
 import {registerMemberAccess} from './member-access.js';
 import {registerPeopleManagement} from './people-management.js';
 import {registerSchoolManagement} from './school-management.js';
+import {registerSchoolLogoManagement,schoolLogoUrl} from './school-logo-management.js';
 import {registerFeeManagement} from './fee-management.js';
 import {registerFeeParityManagement} from './fee-parity-management.js';
 import {registerExportManagement} from './export-management.js';
@@ -91,7 +92,7 @@ app.get('/api/platform/readiness',requireAuth,async c=>{
 });
 app.get('/api/v3/discovery/:schoolCode',async c=>{
   const school=await schoolByCode(c,c.req.param('schoolCode').toUpperCase());
-  return c.json({code:school.code,name:school.name,status:school.status,setupPolicy:school.status==='active'?'configured':'administrator_pending',logo:null});
+  return c.json({code:school.code,name:school.name,status:school.status,setupPolicy:school.status==='active'?'configured':'administrator_pending',logo:schoolLogoUrl(school)});
 });
 app.post('/api/teacher/login',c=>login(c,'teacher'));
 app.post('/api/parent/login',c=>login(c,'parent'));
@@ -109,7 +110,7 @@ app.on('GET',['/api/teacher/school/details','/api/v2/school/details','/v2/school
   if(c.req.path.includes('/admin/'))requireRole(c,'admin','superadmin');
   if(c.req.path.includes('/teacher/'))requireRole(c,'teacher','admin');
   const s=c.get('school');const config=await db(c).prepare('SELECT * FROM school_configuration WHERE school_id=?').bind(s.id).first();
-  return c.json({status:'success',data:{id:s.id,name:s.name,code:s.code,status:s.status,configuration:config}});
+  return c.json({status:'success',data:{id:s.id,name:s.name,code:s.code,status:s.status,logo:schoolLogoUrl(s),configuration:config}});
 });
 registerPlatform(app);
 registerWhatsAppConnection(app);
@@ -152,7 +153,7 @@ const fees=async(c:ApiContext)=>{
 app.on('GET',['/api/v2/fees/:studentId','/api/v2/fees/paid/:studentId','/api/v2/fees/unpaid/:studentId','/v2/fees/paid/:studentId','/v2/fees/unpaid/:studentId'],requireAuth,fees);
 app.on('GET',['/api/v2/notices','/api/v2/my-school/notices','/v2/my-school/notices','/api/teacher/my-school/notices','/api/portal/notices'],requireAuth,c=>{if(c.req.path.includes('/teacher/'))requireRole(c,'teacher','admin');return memberNotices(c);});
 registerPayrollManagement(app);registerLiveClassManagement(app);registerQuizManagement(app);registerTransportManagement(app);registerStudentLifecycle(app);registerCertificateManagement(app);registerLibraryManagement(app);registerDisciplineManagement(app);registerExamManagement(app);registerInventoryManagement(app);registerReceptionManagement(app);registerLeaveManagement(app);registerStudentWorkspace(app);registerPortalAttendance(app);registerParentManagement(app);registerNoticeManagement(app);registerAcademicWork(app);
-registerAcademicManagement(app);registerProfileManagement(app);registerLocalePreferences(app);registerMemberWorkspace(app);registerMemberAccess(app);registerPeopleManagement(app);registerAvatarManagement(app);registerSchoolManagement(app);registerAdmin(app);registerEnrollment(app);registerAttendance(app);registerSync(app);registerStorage(app);registerFeeManagement(app);registerFeePlanManagement(app);
+registerAcademicManagement(app);registerProfileManagement(app);registerLocalePreferences(app);registerMemberWorkspace(app);registerMemberAccess(app);registerPeopleManagement(app);registerAvatarManagement(app);registerSchoolManagement(app);registerSchoolLogoManagement(app);registerAdmin(app);registerEnrollment(app);registerAttendance(app);registerSync(app);registerStorage(app);registerFeeManagement(app);registerFeePlanManagement(app);
 registerFeeParityManagement(app);registerFeeReminders(app);registerFeePayments(app);registerFeeDemand(app);registerFeeReadiness(app);registerIdCardManagement(app);registerExportManagement(app);
 registerEmailDeliveryStatus(app);
 registerAgent(app);

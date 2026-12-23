@@ -7,14 +7,14 @@ import {LanguageProvider,useLanguage,LOCALE_STORAGE_KEY} from '../../i18n/Langua
 import {AppLayout} from './AppLayout';
 import {App} from 'antd';
 import {useDirtyForm} from '../portal/UX';
-import {apiClient} from '../../services/api';
-const auth=vi.hoisted(()=>({role:'schooladmin'}));
-vi.mock('../../context/AuthContext',()=>({useAuth:()=>({user:{name:'Unchanged name',roles:[auth.role]},schoolCode:'CODE',schoolName:'Unchanged school',academicYear:'Year',logout:vi.fn().mockResolvedValue(undefined),hasRole:(...roles:string[])=>roles.includes(auth.role)})}));
-vi.mock('../../services/api',()=>({apiClient:{get:vi.fn().mockResolvedValue({data:{data:[]}})}}));
+import {apiClient,API_BASE_URL} from '../../services/api';
+const auth=vi.hoisted(()=>({role:'schooladmin',schoolLogo:null as string|null}));
+vi.mock('../../context/AuthContext',()=>({useAuth:()=>({user:{name:'Unchanged name',roles:[auth.role]},schoolCode:'CODE',schoolName:'Unchanged school',academicYear:'Year',schoolLogo:auth.schoolLogo,logout:vi.fn().mockResolvedValue(undefined),hasRole:(...roles:string[])=>roles.includes(auth.role)})}));
+vi.mock('../../services/api',()=>({API_BASE_URL:'',apiClient:{get:vi.fn().mockResolvedValue({data:{data:[]}})}}));
 vi.mock('../ThemeSwitcher',()=>({ThemeSwitcher:()=>null}));
 vi.mock('../LanguageSwitcher',()=>({LanguageSwitcher:()=>{const {setLocale}=useLanguage();return <button data-language onClick={()=>setLocale('hi')}>हिन्दी</button>;}}));
 let host:HTMLDivElement,root:Root;
-beforeEach(()=>{auth.role='schooladmin';localStorage.setItem(LOCALE_STORAGE_KEY,'en');(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;Object.defineProperty(window,'matchMedia',{writable:true,value:()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}})});host=document.createElement('div');document.body.append(host);root=createRoot(host);});
+beforeEach(()=>{auth.role='schooladmin';auth.schoolLogo=null;localStorage.setItem(LOCALE_STORAGE_KEY,'en');(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;Object.defineProperty(window,'matchMedia',{writable:true,value:()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}})});host=document.createElement('div');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();localStorage.clear();});
 function Location(){const location=useLocation();return <output data-path>{location.pathname+location.search}</output>;}
 async function open(path='/dashboard'){await act(async()=>root.render(<MemoryRouter initialEntries={[path]}><LanguageProvider><AppLayout><Location/><input aria-label="Unsaved work" defaultValue="Keep this"/></AppLayout></LanguageProvider></MemoryRouter>));}
@@ -101,4 +101,16 @@ it('keeps the navigation toggle separate from preferences and exposes its expand
  expect(toggle.getAttribute('aria-expanded')).toBe('true');
  await act(async()=>toggle.click());expect(toggle.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>toggle.click());expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
+it('renders a safe schoolLogo on both the sidebar and header avatars and ignores unsafe URLs',async()=>{
+ auth.schoolLogo='/api/public/school-logo/CODE?v=42';
+ await open();
+ const sidebarImg=host.querySelector<HTMLImageElement>('.gk-school-avatar img');
+ const headerImg=host.querySelector<HTMLImageElement>('.gk-header-school-avatar img');
+ expect(sidebarImg?.getAttribute('src')).toBe(`${API_BASE_URL}/api/public/school-logo/CODE?v=42`);
+ expect(headerImg?.getAttribute('src')).toBe(`${API_BASE_URL}/api/public/school-logo/CODE?v=42`);
+ auth.schoolLogo='https://evil.example/logo.png';
+ await open();
+ expect(host.querySelector('.gk-school-avatar img')).toBeNull();
+ expect(host.querySelector('.gk-header-school-avatar')).toBeNull();
 });

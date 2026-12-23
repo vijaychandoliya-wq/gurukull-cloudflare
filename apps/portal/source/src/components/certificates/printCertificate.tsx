@@ -29,11 +29,12 @@ export function disposeCertificatePrint(): void {
 export async function generateCertificatePdf(
   record: CertificateRecord,
   templateEntry: CertificateTemplateEntry,
+  logoDataUrl?: string | null,
 ): Promise<Uint8Array> {
   if (!record.bodyContent?.trim()) {
     throw new Error('Add the school-approved certificate wording before generating a PDF.');
   }
-  const { template, inputs } = buildIssuedCertificatePayload(record, templateEntry.template);
+  const { template, inputs } = buildIssuedCertificatePayload(record, templateEntry.template, logoDataUrl);
   return generate({
     template,
     inputs: [inputs],
@@ -56,8 +57,9 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 export async function downloadCertificatePdf(
   record: CertificateRecord,
   templateEntry: CertificateTemplateEntry,
+  logoDataUrl?: string | null,
 ): Promise<void> {
-  const bytes = await generateCertificatePdf(record, templateEntry);
+  const bytes = await generateCertificatePdf(record, templateEntry, logoDataUrl);
   const filename = `certificate-${sanitizeFilenameSegment(record.certificateNo)}.pdf`;
   const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
   triggerBlobDownload(blob, filename);
@@ -71,8 +73,9 @@ export async function downloadCertificatePdf(
 export async function openCertificatePdfForPrint(
   record: CertificateRecord,
   templateEntry: CertificateTemplateEntry,
+  logoDataUrl?: string | null,
 ): Promise<'opened' | 'downloaded'> {
-  const bytes = await generateCertificatePdf(record, templateEntry);
+  const bytes = await generateCertificatePdf(record, templateEntry, logoDataUrl);
   const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const opened = window.open(url, '_blank', 'noopener,noreferrer');

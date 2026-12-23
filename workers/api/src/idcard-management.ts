@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import { db, requireAuth, requireRole, type AppEnv } from './context.js';
 import { fail } from './security.js';
+import { schoolLogoUrl } from './school-logo-management.js';
 
 export function registerIdCardManagement(app: Hono<AppEnv>) {
   // 1. ID Card Options (School info, classes with student counts)
@@ -47,7 +48,7 @@ export function registerIdCardManagement(app: Hono<AppEnv>) {
       data: {
         school: {
           name: s.name,
-          logo: null,
+          logo: schoolLogoUrl(s),
           address: config?.address || null,
           board: null,
           academicYear: year
